@@ -32,6 +32,8 @@ SHA-256 verification starts from byte zero. A normal Java `MessageDigest` state 
 
 wimlib opens the ESD with WIM integrity checking. Extraction uses the image metadata to choose Professional edition and reports native progress through JNI. Cancellation returns `WIMLIB_PROGRESS_STATUS_ABORT` and leaves only a disposable staging directory.
 
+Android's SELinux policy denies `link()` inside app-private storage, so the Windows image's hard links (for example, `System32` files shared with `WinSxS`) cannot be created there. The vendored wimlib Unix extractor is patched to detect `EACCES`, `EPERM`, `EXDEV`, `EMLINK`, `ENOTSUP` or `ENOSYS` from `link()` and extract each additional name as a byte-identical copy after the first name is fully written. Symbolic links and genuine I/O errors are unchanged. The copies match the WIM's `TOTALBYTES`, which already counts every hard-link name, so the existing storage budget is unchanged. The NT core treats later hard-link requests the same way.
+
 ## Atomic activation
 
 The active root is identified by a generation ID in the atomic state file. Extraction writes to `windows/staging/<id>`. After preparation, the entire directory moves atomically to `windows/generations/<id>`, then the active generation ID is updated.

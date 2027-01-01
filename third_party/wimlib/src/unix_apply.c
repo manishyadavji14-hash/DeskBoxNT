@@ -111,6 +111,13 @@ struct unix_apply_ctx {
 
 	/* Number of special files we couldn't create due to EPERM  */
 	unsigned long num_special_files_ignored;
+
+	/* DeskBoxNT: the target file system refuses hard links (Android app
+	 * storage does), so additional names are extracted as copies.  */
+	bool hardlinks_unavailable;
+
+	/* Number of hard-link aliases extracted as independent copies.  */
+	unsigned long num_hardlinks_copied;
 };
 
 /* Returns the number of characters needed to represent the path to the
@@ -464,15 +471,118 @@ unix_set_metadata(int fd, const struct wim_inode *inode,
 	return 0;
 }
 
-/* Extract all needed aliases of the @inode, where one alias, corresponding to
- * @first_dentry, has already been extracted to @first_path.  */
+/* DeskBoxNT: errors meaning "this file system does not permit hard links"
+ * rather than a genuine I/O failure.  Android's SELinux policy denies link()
+ * inside app-private storage with EACCES.  */
+static bool
+unix_link_unsupported(int err)
+{
+	return err == EPERM || err == EACCES || err == EXDEV || err == EMLINK ||
+#ifdef EOPNOTSUPP
+	       err == EOPNOTSUPP ||
+#endif
+#if defined(ENOTSUP) && (!defined(EOPNOTSUPP) || ENOTSUP != EOPNOTSUPP)
+	       err == ENOTSUP ||
+#endif
+	       err == ENOSYS;
+}
+
+/* DeskBoxNT: write an independent copy of the fully extracted @src_path to
+ * @dst_path and apply the inode's metadata to it.  */
 static int
-unix_create_hardlinks(const struct wim_inode *inode,
-		      const struct wim_dentry *first_dentry,
-		      const char *first_path, struct unix_apply_ctx *ctx)
+unix_copy_alias(const struct wim_inode *inode, const char *src_path,
+		const char *dst_path, struct unix_apply_ctx *ctx)
+{
+	u8 buf[65536];
+	struct filedes out;
+	int in_fd;
+	int out_fd;
+	int ret = 0;
+
+	in_fd = open(src_path, O_RDONLY | O_NOFOLLOW);
+	if (in_fd < 0) {
+		ERROR_WITH_ERRNO("Can't reopen \"%s\" to copy it", src_path);
+		return WIMLIB_ERR_OPEN;
+	}
+retry_create:
+	out_fd = open(dst_path, O_EXCL | O_CREAT | O_WRONLY | O_NOFOLLOW, 0644);
+	if (out_fd < 0) {
+		if (errno == EEXIST && !unlink(dst_path))
+			goto retry_create;
+		ERROR_WITH_ERRNO("Can't create copy \"%s\"", dst_path);
+		close(in_fd);
+		return WIMLIB_ERR_OPEN;
+	}
+	filedes_init(&out, out_fd);
+	for (;;) {
+		ssize_t n = read(in_fd, buf, sizeof(buf));
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			ERROR_WITH_ERRNO("Error reading \"%s\"", src_path);
+			ret = WIMLIB_ERR_READ;
+			break;
+		}
+		if (n == 0)
+			break;
+		ret = full_write(&out, buf, n);
+		if (ret) {
+			ERROR_WITH_ERRNO("Error writing \"%s\"", dst_path);
+			break;
+		}
+	}
+	close(in_fd);
+	if (!ret)
+		ret = unix_set_metadata(out_fd, inode, dst_path, ctx);
+	if (filedes_close(&out) && !ret) {
+		ERROR_WITH_ERRNO("Error closing \"%s\"", dst_path);
+		ret = WIMLIB_ERR_WRITE;
+	}
+	if (!ret)
+		ctx->num_hardlinks_copied++;
+	return ret;
+}
+
+/* DeskBoxNT: copy every additional alias of @inode from @first_path.  The
+ * first alias must already contain its complete data and metadata.  */
+static int
+unix_copy_aliases(const struct wim_inode *inode,
+		  const struct wim_dentry *first_dentry,
+		  const char *first_path, struct unix_apply_ctx *ctx)
 {
 	const struct wim_dentry *dentry;
 	const char *newpath;
+	int ret;
+
+	inode_for_each_extraction_alias(dentry, inode) {
+		if (dentry == first_dentry)
+			continue;
+		newpath = unix_build_extraction_path(dentry, ctx);
+		ret = unix_copy_alias(inode, first_path, newpath, ctx);
+		unix_reuse_pathbuf(ctx);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
+/* Extract all needed aliases of the @inode, where one alias, corresponding to
+ * @first_dentry, has already been extracted to @first_path.
+ *
+ * DeskBoxNT: if the file system refuses hard links, aliases become copies.
+ * When @data_pending is true the first alias has no data yet, so copying is
+ * deferred to unix_end_extract_blob().  */
+static int
+unix_create_hardlinks(const struct wim_inode *inode,
+		      const struct wim_dentry *first_dentry,
+		      const char *first_path, struct unix_apply_ctx *ctx,
+		      bool data_pending)
+{
+	const struct wim_dentry *dentry;
+	const char *newpath;
+
+	if (ctx->hardlinks_unavailable)
+		goto copy_instead;
 
 	inode_for_each_extraction_alias(dentry, inode) {
 		if (dentry == first_dentry)
@@ -483,6 +593,14 @@ unix_create_hardlinks(const struct wim_inode *inode,
 		if (link(first_path, newpath)) {
 			if (errno == EEXIST && !unlink(newpath))
 				goto retry_link;
+			if (unix_link_unsupported(errno)) {
+				WARNING_WITH_ERRNO("Hard links are not permitted "
+						   "here; extracting additional "
+						   "names as copies");
+				ctx->hardlinks_unavailable = true;
+				unix_reuse_pathbuf(ctx);
+				goto copy_instead;
+			}
 			ERROR_WITH_ERRNO("Can't create hard link "
 					 "\"%s\" => \"%s\"", newpath, first_path);
 			return WIMLIB_ERR_LINK;
@@ -490,6 +608,11 @@ unix_create_hardlinks(const struct wim_inode *inode,
 		unix_reuse_pathbuf(ctx);
 	}
 	return 0;
+
+copy_instead:
+	if (data_pending)
+		return 0;
+	return unix_copy_aliases(inode, first_dentry, first_path, ctx);
 }
 
 /* If @dentry represents a directory, create it.  */
@@ -585,7 +708,7 @@ unix_extract_if_empty_file(const struct wim_dentry *dentry,
 	if (ret)
 		return ret;
 
-	ret = unix_create_hardlinks(inode, dentry, path, ctx);
+	ret = unix_create_hardlinks(inode, dentry, path, ctx, false);
 	if (ret)
 		return ret;
 
@@ -726,7 +849,7 @@ retry_create:
 #endif
 	}
 	filedes_init(&ctx->open_fds[ctx->num_open_fds++], fd);
-	return unix_create_hardlinks(inode, first_dentry, first_path, ctx);
+	return unix_create_hardlinks(inode, first_dentry, first_path, ctx, true);
 }
 
 /* Called when starting to read a blob for extraction  */
@@ -848,6 +971,20 @@ unix_end_extract_blob(struct blob_descriptor *blob, int status, void *_ctx)
 				break;
 			}
 			j++;
+
+			/* DeskBoxNT: with hard links refused, the data is now
+			 * complete, so copy it to every additional name.  */
+			if (ctx->hardlinks_unavailable) {
+				const struct wim_dentry *first_dentry =
+					inode_first_extraction_dentry(inode);
+				const char *first_path =
+					unix_build_extraction_path(first_dentry, ctx);
+
+				ret = unix_copy_aliases(inode, first_dentry,
+							first_path, ctx);
+				if (ret)
+					break;
+			}
 		}
 	}
 	unix_cleanup_open_fds(ctx, j);
@@ -956,6 +1093,11 @@ unix_extract(struct list_head *dentry_list, struct apply_ctx *_ctx)
 	if (ret)
 		goto out;
 
+	if (ctx->num_hardlinks_copied) {
+		WARNING("Extracted %lu hard-link names as independent copies "
+			"because the target does not permit hard links",
+			ctx->num_hardlinks_copied);
+	}
 	if (ctx->num_special_files_ignored) {
 		WARNING("%lu special files were not extracted due to EPERM!",
 			ctx->num_special_files_ignored);
