@@ -1,3 +1,5 @@
+# Android instrumentation and release checks run only on connected physical phones.
+# CI compiles the instrumentation APK but intentionally never creates or starts an emulator.
 name: Android validation
 
 on:
@@ -46,20 +48,3 @@ jobs:
 
       - name: Validate JVM tests, lint, native engines and APK size
         run: ./tools/release_gate.sh
-
-      - name: Enable KVM access
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      - name: Run Android state and native WIM smoke tests
-        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
-        with:
-          api-level: 35
-          arch: x86_64
-          target: default
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: ./gradlew connectedDebugAndroidTest -PdeskboxAbis=x86_64
