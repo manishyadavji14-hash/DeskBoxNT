@@ -52,6 +52,13 @@ fi
   -DCMAKE_BUILD_TYPE=Release >/dev/null
 "$cmake_bin" --build "$build_dir" --target ntcore
 
+# Hosted runners can exhaust their small writable disk while strip creates its output.
+# The linked executable is complete, so discard only generated objects before packaging.
+if [[ "${CI:-false}" == "true" ]]; then
+  find "$build_dir/CMakeFiles/ntcore.dir" -type f \
+    \( -name '*.o' -o -name '*.o.d' \) -delete
+fi
+
 if [[ "${DESKBOXNT_KEEP_SYMBOLS:-0}" == "1" ]]; then
   cp "$build_dir/ntcore" "$symbol_dir/ntcore-unstripped"
 fi
