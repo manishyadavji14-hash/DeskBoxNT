@@ -11,6 +11,7 @@ import java.io.File
 enum class Phase3Status {
     IDLE,
     RUNNING,
+    STOPPING,
     PASSED,
     FAILED,
     TIMED_OUT,
@@ -58,7 +59,7 @@ class Phase3StateStore(context: Context) {
             val json = file.openRead().bufferedReader().use { JSONObject(it.readText()) }
             val status = Phase3Status.entries.firstOrNull { it.name == json.optString("status") }
                 ?: Phase3Status.FAILED
-            if (status == Phase3Status.RUNNING) {
+            if (status == Phase3Status.RUNNING || status == Phase3Status.STOPPING) {
                 Phase3TestState(
                     status = Phase3Status.FAILED,
                     message = "The previous native test was interrupted when the Android process ended.",
@@ -87,6 +88,5 @@ data class NtCoreResult(
     val exitCode: Int,
     val output: String,
     val durationMillis: Long,
-    val logFile: String,
     val hostStderrFile: String,
 )

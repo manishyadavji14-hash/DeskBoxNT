@@ -24,10 +24,18 @@ import java.io.File
 import java.io.FileOutputStream
 
 class Phase3TestService : Service() {
+    private data class RunToken(
+        val id: Long,
+        var latestStartId: Int,
+        var timedOut: Boolean = false,
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val graph by lazy { (application as DeskBoxApplication).graph }
     private val runner by lazy { NtCoreRunner(this) }
-    @Volatile private var latestStartId = 0
+    private val runLock = Any()
+    private var nextRunId = 0L
+    private var activeRun: RunToken? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -44,63 +52,86 @@ class Phase3TestService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        latestStartId = startId
         promoteToForeground("Starting genuine Windows ARM64 test")
-        if (graph.phase3.state.value.status == Phase3Status.RUNNING) return START_NOT_STICKY
 
-        graph.phase3.set(
-            Phase3TestState(
-                status = Phase3Status.RUNNING,
-                message = "libntcore.so is loading the bundled ARM64 Windows console test.",
-            ),
-        )
-        scope.launch {
-            val resultState = try {
-                val generation = graph.states.snapshot().activeGeneration
-                    ?: error("No active Windows generation is prepared.")
-                val result = runner.run(graph.storage.generation(generation))
-                persistResult(result)
-                when {
-                    result.timedOut -> Phase3TestState(
-                        status = Phase3Status.TIMED_OUT,
-                        message = "The native test exceeded 120 seconds.",
-                        output = result.output,
-                        exitCode = result.exitCode,
-                        durationMillis = result.durationMillis,
-                    )
-                    result.passed -> Phase3TestState(
-                        status = Phase3Status.PASSED,
-                        message = "A real Windows ARM64 console executable completed through the user-mode NT kernel.",
-                        output = result.output,
-                        exitCode = result.exitCode,
-                        durationMillis = result.durationMillis,
-                    )
-                    else -> Phase3TestState(
-                        status = Phase3Status.FAILED,
-                        message = "The Windows ARM64 test did not reach its pass marker. Kernel log: ${result.logFile}; host errors: ${result.hostStderrFile}",
-                        output = result.output,
-                        exitCode = result.exitCode,
-                        durationMillis = result.durationMillis,
+        val token = synchronized(runLock) {
+            val current = activeRun
+            if (current != null) {
+                current.latestStartId = maxOf(current.latestStartId, startId)
+                null
+            } else {
+                RunToken(++nextRunId, startId).also { created ->
+                    activeRun = created
+                    graph.phase3.set(
+                        Phase3TestState(
+                            status = Phase3Status.RUNNING,
+                            message = "libntcore.so is loading the bundled ARM64 Windows console test.",
+                        ),
                     )
                 }
-            } catch (error: Throwable) {
-                Phase3TestState(
-                    status = Phase3Status.FAILED,
-                    message = error.message ?: error.javaClass.simpleName,
-                )
             }
+        }
+        if (token == null) return START_NOT_STICKY
 
-            val final = if (graph.phase3.state.value.status == Phase3Status.RUNNING) {
-                resultState
-            } else {
-                graph.phase3.state.value
-            }
-            notifyFinal(final)
-            stopForeground(STOP_FOREGROUND_DETACH)
-            stopSelfResult(latestStartId)
-            graph.phase3.set(final)
+        scope.launch {
+            val resultState = executeRun()
+            finishRun(token, resultState)
         }
         return START_NOT_STICKY
+    }
+
+    private fun executeRun(): Phase3TestState = try {
+        val generation = graph.states.snapshot().activeGeneration
+            ?: error("No active Windows generation is prepared.")
+        val result = runner.run(graph.storage.generation(generation))
+        persistResult(result)
+        when {
+            result.timedOut -> Phase3TestState(
+                status = Phase3Status.TIMED_OUT,
+                message = "The native test exceeded 120 seconds.",
+                output = result.output,
+                exitCode = result.exitCode,
+                durationMillis = result.durationMillis,
+            )
+            result.passed -> Phase3TestState(
+                status = Phase3Status.PASSED,
+                message = "A real Windows ARM64 console executable completed through the user-mode NT kernel.",
+                output = result.output,
+                exitCode = result.exitCode,
+                durationMillis = result.durationMillis,
+            )
+            else -> Phase3TestState(
+                status = Phase3Status.FAILED,
+                message = "The Windows ARM64 test did not reach its pass marker. Captured host errors: ${result.hostStderrFile}",
+                output = result.output,
+                exitCode = result.exitCode,
+                durationMillis = result.durationMillis,
+            )
+        }
+    } catch (error: Throwable) {
+        Phase3TestState(
+            status = Phase3Status.FAILED,
+            message = error.message ?: error.javaClass.simpleName,
+        )
+    }
+
+    private fun finishRun(token: RunToken, computed: Phase3TestState) {
+        synchronized(runLock) {
+            if (activeRun !== token) return
+            val final = if (token.timedOut) {
+                Phase3TestState(
+                    status = Phase3Status.TIMED_OUT,
+                    message = "Android ended the short Phase 3 test service.",
+                )
+            } else {
+                computed
+            }
+            graph.phase3.set(final)
+            notifyFinal(final)
+            activeRun = null
+            stopForeground(STOP_FOREGROUND_DETACH)
+            stopSelfResult(token.latestStartId)
+        }
     }
 
     override fun onTimeout(startId: Int) {
@@ -112,15 +143,24 @@ class Phase3TestService : Service() {
     }
 
     private fun handleTimeout(startId: Int) {
+        val token = synchronized(runLock) {
+            val current = activeRun ?: return
+            current.latestStartId = maxOf(current.latestStartId, startId)
+            if (!current.timedOut) {
+                current.timedOut = true
+                graph.phase3.set(
+                    Phase3TestState(
+                        status = Phase3Status.STOPPING,
+                        message = "Android ended the short-service allowance; waiting for the native child to stop.",
+                    ),
+                )
+            }
+            current
+        }
         runner.cancel()
-        val timedOut = Phase3TestState(
-            status = Phase3Status.TIMED_OUT,
-            message = "Android ended the short Phase 3 test service.",
-        )
-        notifyFinal(timedOut)
+        notifyFinal(graph.phase3.state.value)
         stopForeground(STOP_FOREGROUND_DETACH)
-        stopSelfResult(maxOf(startId, latestStartId))
-        graph.phase3.set(timedOut)
+        stopSelfResult(token.latestStartId)
     }
 
     override fun onDestroy() {
@@ -150,10 +190,11 @@ class Phase3TestService : Service() {
             notification(
                 when (state.status) {
                     Phase3Status.PASSED -> "Phase 3 ARM64 test passed"
-                    Phase3Status.TIMED_OUT -> "Phase 3 ARM64 test timed out"
+                    Phase3Status.TIMED_OUT,
+                    Phase3Status.STOPPING -> "Phase 3 ARM64 test timed out"
                     else -> "Phase 3 ARM64 test failed"
                 },
-                ongoing = false,
+                ongoing = state.status == Phase3Status.STOPPING,
             ),
         )
     }
@@ -185,7 +226,6 @@ class Phase3TestService : Service() {
             put("exitCode", result.exitCode)
             put("durationMillis", result.durationMillis)
             put("output", result.output)
-            put("kernelLog", result.logFile)
             put("hostStderr", result.hostStderrFile)
         }
         FileOutputStream(file).use { output ->

@@ -105,7 +105,7 @@ The APK builds a minimal `libwimextract.so` from wimlib 1.14.5. Capture, modific
 - Users must hold an appropriate Windows license.
 - No activation, DRM or anti-cheat bypass is included.
 - The Windows process has DeskBoxNT's Android permissions. Windows ACLs cannot create a stronger host boundary than the Android UID.
-- Native output and kernel diagnostics stay in app-private storage.
+- Captured native output and diagnostics stay in app-private storage and are strictly bounded.
 
 DeskBoxNT and the derived NT core are GPLv3. wimlib retains its own licensing terms. See `NOTICE.md`, `LICENSE`, `native/ntcore/ADDITIONAL-TERMS.md` and `third_party/wimlib/COPYING`.
 

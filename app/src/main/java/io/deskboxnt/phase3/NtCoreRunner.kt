@@ -1,9 +1,10 @@
 package io.deskboxnt.phase3
 
 import android.content.Context
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.io.RandomAccessFile
+import java.io.InputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -27,9 +28,7 @@ class NtCoreRunner(private val context: Context) {
         Arm64PeValidator.validate(guest)
 
         val diagnosticDirectory = File(context.filesDir, "diagnostics").apply { mkdirs() }
-        val logFile = File(diagnosticDirectory, "phase3-ntcore.log")
         val stderrFile = File(diagnosticDirectory, "phase3-host-stderr.log")
-        if (logFile.exists()) logFile.delete()
         if (stderrFile.exists()) stderrFile.delete()
 
         val command = listOf(
@@ -38,12 +37,10 @@ class NtCoreRunner(private val context: Context) {
             "--cwd", "C:\\Windows\\System32",
             "--system",
             "--console",
-            "--log", logFile.absolutePath,
             "-v",
             guest.absolutePath,
         )
         val processBuilder = ProcessBuilder(command)
-            .redirectError(stderrFile)
             .apply {
                 environment()["POCKETNT_GPU"] = "0"
                 environment()["POCKETNT_LOG_LIMIT"] = "1048576"
@@ -55,18 +52,11 @@ class NtCoreRunner(private val context: Context) {
             processBuilder.start().also { activeProcess = it }
         }
 
-        val output = StringBuilder()
-        val reader = Executors.newSingleThreadExecutor()
-        val readerTask = reader.submit {
-            process.inputStream.bufferedReader().useLines { lines ->
-                lines.forEach { line ->
-                    if (output.length < MAX_OUTPUT_CHARS) {
-                        val room = MAX_OUTPUT_CHARS - output.length
-                        output.append(line.take(room)).append('\n')
-                    }
-                }
-            }
-        }
+        val stdout = BoundedCapture(MAX_OUTPUT_BYTES)
+        val stderr = BoundedCapture(MAX_LOG_BYTES)
+        val readers = Executors.newFixedThreadPool(2)
+        val stdoutTask = readers.submit { stdout.drain(process.inputStream) }
+        val stderrTask = readers.submit { stderr.drain(process.errorStream) }
 
         try {
             val started = System.nanoTime()
@@ -78,43 +68,55 @@ class NtCoreRunner(private val context: Context) {
                 if (!process.waitFor(2, TimeUnit.SECONDS)) process.destroyForcibly()
                 process.waitFor(2, TimeUnit.SECONDS)
             }
-            readerTask.get(5, TimeUnit.SECONDS)
+            stdoutTask.get(5, TimeUnit.SECONDS)
+            stderrTask.get(5, TimeUnit.SECONDS)
+            writeSynced(stderrFile, stderr.bytes())
 
             val duration = (System.nanoTime() - started) / 1_000_000L
             val exitCode = if (process.isAlive) -1 else process.exitValue()
-            val text = output.toString()
+            val text = stdout.text()
             val passed = !timedOut && exitCode == 0 && text.contains(PASS_MARKER)
             return NtCoreResult(
                 passed = passed,
                 timedOut = timedOut,
                 exitCode = exitCode,
-                output = text.takeLast(MAX_OUTPUT_CHARS),
+                output = text,
                 durationMillis = duration,
-                logFile = logFile.absolutePath,
                 hostStderrFile = stderrFile.absolutePath,
             )
         } finally {
             if (process.isAlive) process.destroyForcibly()
-            reader.shutdownNow()
-            trimFile(logFile, MAX_LOG_BYTES)
-            trimFile(stderrFile, MAX_LOG_BYTES)
+            readers.shutdownNow()
             synchronized(processLock) {
                 if (activeProcess === process) activeProcess = null
             }
         }
     }
 
-    private fun trimFile(file: File, maximum: Long) {
-        if (!file.isFile || file.length() <= maximum) return
-        RandomAccessFile(file, "rw").use { random ->
-            val kept = ByteArray(maximum.toInt())
-            random.seek(random.length() - maximum)
-            random.readFully(kept)
-            random.setLength(0)
-            random.seek(0)
-            random.write(kept)
-            random.fd.sync()
+    private fun writeSynced(file: File, bytes: ByteArray) {
+        FileOutputStream(file).use { output ->
+            output.write(bytes)
+            output.fd.sync()
         }
+    }
+
+    private class BoundedCapture(private val maximum: Int) {
+        private val output = ByteArrayOutputStream(minOf(maximum, 64 * 1024))
+
+        fun drain(input: InputStream) {
+            input.use { stream ->
+                val buffer = ByteArray(8 * 1024)
+                while (true) {
+                    val read = stream.read(buffer)
+                    if (read < 0) break
+                    val room = maximum - output.size()
+                    if (room > 0) output.write(buffer, 0, minOf(room, read))
+                }
+            }
+        }
+
+        fun bytes(): ByteArray = output.toByteArray()
+        fun text(): String = bytes().toString(Charsets.UTF_8)
     }
 
     private fun installGuestTest(): File {
@@ -142,8 +144,8 @@ class NtCoreRunner(private val context: Context) {
 
     companion object {
         private const val TIMEOUT_SECONDS = 120L
-        private const val MAX_OUTPUT_CHARS = 128 * 1024
-        private const val MAX_LOG_BYTES = 1024L * 1024L
+        private const val MAX_OUTPUT_BYTES = 128 * 1024
+        private const val MAX_LOG_BYTES = 1024 * 1024
         const val PASS_MARKER = "DESKBOXNT_PHASE3_ARM64_OK"
     }
 }

@@ -333,12 +333,14 @@ private fun CompletionPanel(
             "The genuine Windows files are prepared. Phase 3 includes a real user-mode NT kernel and a bundled ARM64 Windows console smoke test protected by the APK signature. It does not include the graphical desktop yet.",
             color = Success,
         )
-        if (phase3State.status != Phase3Status.RUNNING) {
+        if (phase3State.status != Phase3Status.RUNNING &&
+            phase3State.status != Phase3Status.STOPPING
+        ) {
             DeskButton("Run real Windows ARM64 console test", onClick = onRunPhase3Test)
         }
         if (phase3State.status != Phase3Status.IDLE) {
             val statusColor = if (phase3State.status == Phase3Status.PASSED) Success else if (
-                phase3State.status == Phase3Status.RUNNING
+                phase3State.status == Phase3Status.RUNNING || phase3State.status == Phase3Status.STOPPING
             ) Cyan else Error
             Label(phase3State.status.name.replace('_', ' '), color = statusColor, weight = FontWeight.Bold)
             if (phase3State.message.isNotBlank()) Label(phase3State.message, color = statusColor, size = 13)

@@ -58,7 +58,7 @@ The signed APK is the only source accepted by the launcher. Phase 3 has no arbit
 
 ## Android lifecycle
 
-`Phase3TestService` is a user-initiated short foreground service. It gives the child 120 seconds, captures at most 128 KiB of output and keeps the kernel log under app-private diagnostics.
+`Phase3TestService` is a user-initiated short foreground service. It gives the child 120 seconds, captures at most 128 KiB of standard output and drains at most 1 MiB of native stderr into app-private diagnostics. Both streams are bounded while the process runs.
 
 The service reports pass only when all three conditions hold:
 
