@@ -30,7 +30,13 @@ version="$("${zig_cmd[@]}" version)"
   -o "$output" \
   "$repo_root/phase3/guest/phase3_smoke.c"
 
-file "$output" | grep -q 'PE32+ executable (console) Aarch64'
+ndk="${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to NDK 29.0.14206865}"
+readobj="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readobj"
+[[ -x "$readobj" ]] || { echo "llvm-readobj was not found in the pinned NDK" >&2; exit 2; }
+headers="$("$readobj" --file-headers "$output")"
+grep -q '^Format: COFF-ARM64$' <<< "$headers"
+grep -q 'Magic: 0x20B' <<< "$headers"
+grep -q 'Subsystem: IMAGE_SUBSYSTEM_WINDOWS_CUI' <<< "$headers"
 expected_hash="$(tr -d '[:space:]' < "$repo_root/phase3/guest/EXPECTED-ARM64.sha256")"
 printf '%s  %s\n' "$expected_hash" "$output" | sha256sum -c -
 sha256sum "$output" | tee "$repo_root/build/phase3-guest.sha256"
