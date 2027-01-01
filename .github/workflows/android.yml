@@ -32,9 +32,19 @@ jobs:
           'platforms;android-35'
           'build-tools;35.0.0'
           'ndk;28.0.13004108'
+          'ndk;29.0.14206865'
           'cmake;3.22.1'
+          'platforms;android-36'
+          'build-tools;36.0.0'
 
-      - name: Validate JVM tests, lint, native build and APK size
+      - name: Install pinned Zig cross-compiler
+        run: |
+          pip install --break-system-packages --require-hashes -r tools/zig-requirements.txt
+          printf '#!/bin/sh\nexec python3 -m ziglang "$@"\n' | sudo tee /usr/local/bin/zig >/dev/null
+          sudo chmod +x /usr/local/bin/zig
+          zig version
+
+      - name: Validate JVM tests, lint, native engines and APK size
         run: ./tools/release_gate.sh
 
       - name: Enable KVM access

@@ -4,6 +4,9 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 
+./tools/build_ntcore.sh
+./tools/build_phase3_guest.sh
+
 ./gradlew --no-daemon --console=plain \
   testDebugUnitTest \
   assembleDebugAndroidTest \

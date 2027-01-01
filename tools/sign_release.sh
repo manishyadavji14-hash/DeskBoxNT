@@ -8,10 +8,11 @@ set -euo pipefail
 : "${DESKBOXNT_KEY_PASS_FILE:?Set DESKBOXNT_KEY_PASS_FILE}"
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+"$repo_root/tools/release_gate.sh"
 build_tools="$ANDROID_SDK_ROOT/build-tools/35.0.0"
 unsigned="$repo_root/app/build/outputs/apk/release/app-release-unsigned.apk"
 aligned="$repo_root/app/build/outputs/apk/release/app-release-aligned.apk"
-output="$repo_root/dist/DeskBoxNT-0.2.0-phase2-arm64.apk"
+output="$repo_root/dist/DeskBoxNT-0.3.0-phase3-alpha1-arm64.apk"
 
 [[ -f "$unsigned" ]] || { echo "Build the release APK first" >&2; exit 1; }
 mkdir -p "$repo_root/dist"

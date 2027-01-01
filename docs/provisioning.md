@@ -48,4 +48,4 @@ The prepared tree contains:
 .deskbox/overlay/System32/
 ```
 
-`guestDriversInjected` remains false. The Phase 3 build must supply real guest drivers and `libntcore.so`, update the manifest and perform LSASS-backed account creation. Phase 2 does not claim those actions happened.
+`libntcore.so` is packaged by Phase 3 and can run the bundled console smoke test as the Windows system account. `guestDriversInjected` remains false. LSASS-backed user creation, guest display/audio drivers and the interactive shell remain Phase 4 work; the provisioning manifest does not claim they occurred.

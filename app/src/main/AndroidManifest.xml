@@ -29,6 +29,12 @@
         </activity>
 
         <service
+            android:name=".phase3.Phase3TestService"
+            android:exported="false"
+            android:foregroundServiceType="shortService"
+            android:stopWithTask="true" />
+
+        <service
             android:name=".provisioning.service.ProvisioningService"
             android:exported="false"
             android:foregroundServiceType="dataSync"

@@ -48,11 +48,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by graph.states.state.collectAsStateWithLifecycle()
+            val phase3State by graph.phase3.state.collectAsStateWithLifecycle()
             val image = graph.catalog.defaultImage()
             val accepted = graph.preferences.getBoolean(PREFERENCE_LICENSE_ACCEPTED, false)
 
             DeskBoxSetupScreen(
                 state = state,
+                phase3State = phase3State,
                 image = image,
                 availableBytes = graph.storage.availableBytes(),
                 licenseAcceptedInitially = accepted,
@@ -74,6 +76,7 @@ class MainActivity : ComponentActivity() {
                 onResume = { runCommand(graph.commands::resume) },
                 onCancel = { runCommand(graph.commands::cancel) },
                 onDiscard = { runCommand(graph.commands::discardTemporaryData) },
+                onRunPhase3Test = { runCommand(graph.phase3Commands::runArm64SmokeTest) },
                 onOpenWindowsTerms = { openUrl("https://www.microsoft.com/software-download/windows11arm64") },
                 onDismissMessage = { transientMessage = null },
             )

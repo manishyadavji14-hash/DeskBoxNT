@@ -17,11 +17,19 @@ Security controls:
 - Android backups and device transfer are disabled for Windows data.
 - Diagnostics must not contain product keys, account credentials or document URIs.
 
-## Future execution boundary
+## Phase 3 execution boundary
 
-Windows programs in later phases will run under DeskBoxNT's Android UID. Windows tokens, ACLs and app containers cannot enforce a stronger host boundary than that UID. Any Windows program may be able to access every file or network resource granted to DeskBoxNT.
+Phase 3 executes Windows code under DeskBoxNT's Android UID. Windows tokens, ACLs and app containers cannot enforce a stronger host boundary than that UID.
 
-Do not install untrusted Windows programs. Do not grant shared-folder access to data that Windows applications should not read.
+The Phase 3 launcher is deliberately closed:
+
+- It starts only `libntcore.so` extracted from the signed APK's native-library directory.
+- It copies and runs only `phase3-arm64.exe` embedded in the signed APK.
+- It exposes no arbitrary executable path, shell command, intent extra or shared-storage argument.
+- It forces the GPU path off and runs under a 120-second short foreground service.
+- Captured standard output is bounded. Kernel and host-error logs remain app-private, the process is limited to 120 seconds, and files are trimmed to 1 MiB after the child ends.
+
+Phase 4 arbitrary-program support will require a separate security review. Any Windows program may be able to access every file or network resource granted to DeskBoxNT. Do not install untrusted Windows programs or expose sensitive shared folders.
 
 DeskBoxNT will not support kernel anti-cheat, Windows kernel drivers, activation bypasses or DRM bypasses.
 

@@ -44,7 +44,8 @@ class ImagePreparer {
             put("architecture", image.architecture)
             put("language", image.language)
             put("wimlibVersion", wimlibVersion)
-            put("engineState", "PHASE_3_REQUIRED")
+            put("engineState", "PHASE_3_CONSOLE_AVAILABLE_FOR_TEST")
+            put("ntCorePackaged", true)
             put("guestDriversInjected", false)
             put("licenseBypassApplied", false)
         }
@@ -56,7 +57,8 @@ class ImagePreparer {
             put("requestedUser", "user")
             put("oobe", "HOST_MANAGED_AFTER_EXPLICIT_LICENSE_ACCEPTANCE")
             put("activationPolicy", "WINDOWS_DEFAULT_NO_BYPASS")
-            put("requiresNtCore", true)
+            put("requiresNtCore", false)
+            put("requiresPhase4Desktop", true)
         }
         writeSynced(File(deskBoxDirectory, "first-boot-plan.json"), firstBoot.toString(2))
     }

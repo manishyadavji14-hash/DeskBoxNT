@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import io.deskboxnt.phase3.Phase3StateStore
+import io.deskboxnt.phase3.Phase3TestService
 import io.deskboxnt.provisioning.ProvisioningCoordinator
 import io.deskboxnt.provisioning.catalog.ImageCatalog
 import io.deskboxnt.provisioning.nativebridge.JniWimEngine
@@ -33,9 +35,20 @@ class AppGraph(private val context: Context) {
         preparer = ImagePreparer(),
         control = control,
     )
+    val phase3 = Phase3StateStore(context)
     val commands = ProvisioningCommands(context, this)
+    val phase3Commands = Phase3Commands(context)
 
     val preferences = context.getSharedPreferences("deskbox-ui", Context.MODE_PRIVATE)
+}
+
+class Phase3Commands(private val context: Context) {
+    fun runArm64SmokeTest() {
+        ContextCompat.startForegroundService(
+            context,
+            Intent(context, Phase3TestService::class.java).setAction(Phase3TestService.ACTION_RUN),
+        )
+    }
 }
 
 class ProvisioningCommands(

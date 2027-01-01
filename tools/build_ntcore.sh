@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+manifest="$repo_root/native/ntcore/SOURCE-MANIFEST.sha256"
+expected_inputs="$(mktemp)"
+actual_inputs="$(mktemp)"
+trap 'rm -f "$expected_inputs" "$actual_inputs"' EXIT
+
+awk '{sub(/^[^ ]+  /, ""); print}' "$manifest" | sort > "$expected_inputs"
+{
+  echo native/ntcore/CMakeLists.txt
+  cd "$repo_root"
+  find native/ntcore/src native/driver native/shell -type f -print
+} | sort > "$actual_inputs"
+diff -u "$expected_inputs" "$actual_inputs"
+(cd "$repo_root" && sha256sum -c native/ntcore/SOURCE-MANIFEST.sha256 >/dev/null)
+
+sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+[[ -n "$sdk" && -d "$sdk" ]] || { echo "Set ANDROID_SDK_ROOT" >&2; exit 2; }
+ndk="${ANDROID_NDK_HOME:-$sdk/ndk/29.0.14206865}"
+[[ -d "$ndk" ]] || { echo "Android NDK 29.0.14206865 is required" >&2; exit 2; }
+grep -q '^Pkg.Revision = 29\.0\.14206865$' "$ndk/source.properties" || {
+  echo "ANDROID_NDK_HOME is not NDK 29.0.14206865" >&2
+  exit 2
+}
+
+cmake_bin="$sdk/cmake/3.22.1/bin/cmake"
+ninja_bin="$sdk/cmake/3.22.1/bin/ninja"
+[[ -x "$cmake_bin" && -x "$ninja_bin" ]] || {
+  echo "Android SDK CMake 3.22.1 and Ninja are required" >&2
+  exit 2
+}
+"$cmake_bin" --version | head -1 | grep -Eq 'version 3\.22\.1($|-)'
+
+build_dir="$repo_root/build/ntcore-android"
+symbol_dir="$repo_root/build/symbols"
+package_dir="$repo_root/app/src/main/jniLibs/arm64-v8a"
+toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
+strip="$toolchain/bin/llvm-strip"
+readelf="$toolchain/bin/llvm-readelf"
+
+mkdir -p "$build_dir" "$symbol_dir" "$package_dir"
+"$cmake_bin" -S "$repo_root/native/ntcore" -B "$build_dir" -G Ninja \
+  -DCMAKE_MAKE_PROGRAM="$ninja_bin" \
+  -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a \
+  -DANDROID_PLATFORM=android-29 \
+  -DCMAKE_BUILD_TYPE=Release >/dev/null
+"$cmake_bin" --build "$build_dir" --target ntcore
+
+cp "$build_dir/ntcore" "$symbol_dir/ntcore-unstripped"
+cp "$build_dir/ntcore" "$package_dir/libntcore.so"
+"$strip" --strip-debug "$package_dir/libntcore.so"
+chmod 0755 "$package_dir/libntcore.so"
+
+"$readelf" -h "$package_dir/libntcore.so" | grep -q 'Type:.*EXEC'
+"$readelf" -h "$package_dir/libntcore.so" | grep -q 'Machine:.*AArch64'
+if "$readelf" -l "$package_dir/libntcore.so" | awk '/LOAD/{print $NF}' | grep -qv '^0x4000$'; then
+  echo "libntcore.so has a LOAD segment below 16 KiB alignment" >&2
+  exit 1
+fi
+
+expected_hash_file="$repo_root/native/ntcore/EXPECTED-ARM64.sha256"
+if [[ -f "$expected_hash_file" ]]; then
+  expected_hash="$(tr -d '[:space:]' < "$expected_hash_file")"
+  printf '%s  %s\n' "$expected_hash" "$package_dir/libntcore.so" | sha256sum -c -
+fi
+sha256sum "$package_dir/libntcore.so" | tee "$repo_root/build/ntcore.sha256"
+stat -c 'libntcore.so: %s bytes' "$package_dir/libntcore.so"

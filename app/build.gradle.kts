@@ -1,3 +1,6 @@
+import java.io.File
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -21,8 +24,8 @@ android {
         applicationId = "io.deskboxnt"
         minSdk = 31
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0-phase2"
+        versionCode = 3
+        versionName = "0.3.0-phase3-alpha1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
@@ -75,6 +78,10 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += "**/libntcore.so"
+        }
         resources {
             excludes += setOf(
                 "/META-INF/{AL2.0,LGPL2.1}",
@@ -100,6 +107,36 @@ dependencies {
     androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
+}
+
+fun File.sha256(): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    inputStream().buffered().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            digest.update(buffer, 0, read)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+}
+
+val verifyPhase3Payloads = tasks.register("verifyPhase3Payloads") {
+    doLast {
+        val ntcore = rootProject.file("app/src/main/jniLibs/arm64-v8a/libntcore.so")
+        val guest = rootProject.file("app/src/main/assets/phase3/phase3-arm64.exe")
+        val expectedNtcore = rootProject.file("native/ntcore/EXPECTED-ARM64.sha256").readText().trim()
+        val expectedGuest = rootProject.file("phase3/guest/EXPECTED-ARM64.sha256").readText().trim()
+        check(ntcore.isFile) { "Run tools/build_ntcore.sh before Gradle" }
+        check(guest.isFile) { "Run tools/build_phase3_guest.sh before Gradle" }
+        check(ntcore.sha256() == expectedNtcore) { "Generated libntcore.so does not match its pinned hash" }
+        check(guest.sha256() == expectedGuest) { "Generated phase3-arm64.exe does not match its pinned hash" }
+    }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn(verifyPhase3Payloads)
 }
 
 val maxBaseApkBytes = 15L * 1024L * 1024L
