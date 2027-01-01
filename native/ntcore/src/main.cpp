@@ -10,8 +10,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -69,22 +67,43 @@ static bool host_file(const std::string& p) {
 }
 
 static bool publish_process_identity(const char* path) {
-    std::ifstream input("/proc/self/stat");
-    std::string stat_line;
-    if (!std::getline(input, stat_line)) return false;
-    const size_t command_end = stat_line.rfind(')');
-    if (command_end == std::string::npos || command_end + 2 >= stat_line.size()) return false;
+    const int stat_fd = open("/proc/self/stat", O_RDONLY | O_CLOEXEC);
+    if (stat_fd < 0) return false;
+    char stat_line[4096];
+    size_t stat_size = 0;
+    bool stat_ok = true;
+    while (stat_size + 1 < sizeof stat_line) {
+        const ssize_t n = read(stat_fd, stat_line + stat_size, sizeof stat_line - stat_size - 1);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) {
+            stat_ok = false;
+            break;
+        }
+        if (n == 0) break;
+        stat_size += static_cast<size_t>(n);
+    }
+    if (close(stat_fd) != 0) stat_ok = false;
+    if (!stat_ok || stat_size == 0) return false;
+    stat_line[stat_size] = '\0';
 
-    std::istringstream fields(stat_line.substr(command_end + 2));
-    std::string value;
+    char* command_end = std::strrchr(stat_line, ')');
+    if (command_end == nullptr) return false;
+    char* cursor = command_end + 1;
     unsigned long long start_ticks = 0;
     for (int field = 3; field <= 22; ++field) {
-        if (!(fields >> value)) return false;
+        while (*cursor == ' ') ++cursor;
+        if (*cursor == '\0') return false;
+        char* value = cursor;
+        while (*cursor != '\0' && *cursor != ' ') ++cursor;
         if (field == 22) {
+            const char saved = *cursor;
+            *cursor = '\0';
             char* end = nullptr;
             errno = 0;
-            start_ticks = std::strtoull(value.c_str(), &end, 10);
-            if (errno != 0 || end == value.c_str() || *end != '\0') return false;
+            start_ticks = std::strtoull(value, &end, 10);
+            const bool parsed = errno == 0 && end != value && *end == '\0';
+            *cursor = saved;
+            if (!parsed) return false;
         }
     }
 
