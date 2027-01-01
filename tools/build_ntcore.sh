@@ -88,8 +88,9 @@ echo "Packaging stripped NT core"
 echo "NT core packaging complete"
 chmod 0755 "$package_dir/libntcore.so"
 
-"$readelf" -h "$package_dir/libntcore.so" | grep -q 'Type:.*EXEC'
-"$readelf" -h "$package_dir/libntcore.so" | grep -q 'Machine:.*AArch64'
+elf_header="$("$readelf" -h "$package_dir/libntcore.so")"
+grep -q 'Type:.*EXEC' <<<"$elf_header"
+grep -q 'Machine:.*AArch64' <<<"$elf_header"
 while read -r alignment; do
   value=$((alignment))
   if (( value < 16384 || (value & (value - 1)) != 0 )); then
