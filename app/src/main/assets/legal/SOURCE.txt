@@ -1,0 +1,4 @@
+DeskBoxNT corresponding source and build instructions:
+https://github.com/manishyadavji14-hash/DeskBoxNT
+
+This APK contains no Microsoft Windows files. The user supplies or downloads the Windows image separately under Microsoft's terms.

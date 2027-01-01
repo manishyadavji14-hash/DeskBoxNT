@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "catalogVersion": "2027-01-01",
+  "images": [
+    {
+      "id": "windows-11-26h2-26300.10251-arm64-en-us-professional",
+      "displayName": "Windows 11 26H2 Pro ARM64 (English)",
+      "version": "26H2",
+      "build": "26300.10251",
+      "architecture": "arm64",
+      "language": "en-US",
+      "edition": "Professional",
+      "url": "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/a59019b7-e04b-4a43-8182-4b30dbd9e1f2/26300.10251.261209-2346.26h2_ge_release_svc_refresh_CLIENTCONSUMER_RET_A64FRE_en-us.esd",
+      "exactBytes": 6439436127,
+      "expectedExtractedBytes": 29485909784,
+      "sha256": "72a1aa95966f4b077f97a048dcdbdc09166a9bb0b8a43effd384f3976783c77a",
+      "source": "Microsoft delivery service",
+      "cleartextTransportProtectedByPinnedHash": true
+    }
+  ]
+}

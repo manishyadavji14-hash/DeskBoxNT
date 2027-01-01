@@ -1,0 +1,8 @@
+WIMEXTRACT_1.0 {
+    global:
+        JNI_OnLoad;
+        JNI_OnUnload;
+        Java_io_deskboxnt_provisioning_nativebridge_JniWimEngine_*;
+    local:
+        *;
+};
