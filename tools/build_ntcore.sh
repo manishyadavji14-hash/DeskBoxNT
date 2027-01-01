@@ -40,7 +40,10 @@ toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
 strip="$toolchain/bin/llvm-strip"
 readelf="$toolchain/bin/llvm-readelf"
 
-mkdir -p "$build_dir" "$symbol_dir" "$package_dir"
+mkdir -p "$build_dir" "$package_dir"
+if [[ "${DESKBOXNT_KEEP_SYMBOLS:-0}" == "1" ]]; then
+  mkdir -p "$symbol_dir"
+fi
 "$cmake_bin" -S "$repo_root/native/ntcore" -B "$build_dir" -G Ninja \
   -DCMAKE_MAKE_PROGRAM="$ninja_bin" \
   -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
@@ -49,9 +52,10 @@ mkdir -p "$build_dir" "$symbol_dir" "$package_dir"
   -DCMAKE_BUILD_TYPE=Release >/dev/null
 "$cmake_bin" --build "$build_dir" --target ntcore
 
-cp "$build_dir/ntcore" "$symbol_dir/ntcore-unstripped"
-cp "$build_dir/ntcore" "$package_dir/libntcore.so"
-"$strip" --strip-debug "$package_dir/libntcore.so"
+if [[ "${DESKBOXNT_KEEP_SYMBOLS:-0}" == "1" ]]; then
+  cp "$build_dir/ntcore" "$symbol_dir/ntcore-unstripped"
+fi
+"$strip" --strip-debug -o "$package_dir/libntcore.so" "$build_dir/ntcore"
 chmod 0755 "$package_dir/libntcore.so"
 
 "$readelf" -h "$package_dir/libntcore.so" | grep -q 'Type:.*EXEC'
