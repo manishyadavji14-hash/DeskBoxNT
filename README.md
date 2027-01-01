@@ -57,10 +57,9 @@ filesDir/windows/generations/<generation>/
 Requirements:
 
 - JDK 17
-- Android SDK Platforms 35 and 36
-- Android Build Tools 35 and 36
-- Android NDK `28.0.13004108` for wimlib
-- Android NDK `29.0.14206865` for `libntcore.so`
+- Android SDK Platform 35
+- Android Build Tools 35
+- Android NDK `29.0.14206865` for wimlib and `libntcore.so`
 - CMake 3.22.1 and Ninja
 - Zig 0.17.0 for the ARM64 Windows test executable
 
