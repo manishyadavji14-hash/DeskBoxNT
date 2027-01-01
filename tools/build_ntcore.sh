@@ -42,7 +42,7 @@ fi
 symbol_dir="$repo_root/build/symbols"
 package_dir="$repo_root/app/src/main/jniLibs/arm64-v8a"
 toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
-strip="$toolchain/bin/llvm-strip"
+objcopy="$toolchain/bin/llvm-objcopy"
 readelf="$toolchain/bin/llvm-readelf"
 
 mkdir -p "$build_dir" "$package_dir"
@@ -67,7 +67,7 @@ fi
 if [[ "${DESKBOXNT_KEEP_SYMBOLS:-0}" == "1" ]]; then
   cp "$build_dir/ntcore" "$symbol_dir/ntcore-unstripped"
 fi
-"$strip" --strip-debug -o "$package_dir/libntcore.so" "$build_dir/ntcore"
+"$objcopy" --strip-debug "$build_dir/ntcore" "$package_dir/libntcore.so"
 chmod 0755 "$package_dir/libntcore.so"
 
 "$readelf" -h "$package_dir/libntcore.so" | grep -q 'Type:.*EXEC'
