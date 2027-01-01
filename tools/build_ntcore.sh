@@ -69,18 +69,23 @@ fi
   -DANDROID_PLATFORM=android-31 \
   -DCMAKE_BUILD_TYPE=Release >/dev/null
 "$cmake_bin" --build "$build_dir" --target ntcore --parallel "$build_jobs"
+echo "NT core link complete"
 
 # Hosted runners can exhaust their small writable disk while strip creates its output.
 # The linked executable is complete, so discard only generated objects before packaging.
 if [[ "${CI:-false}" == "true" ]]; then
+  echo "Removing native object files before packaging"
   find "$build_dir/CMakeFiles/ntcore.dir" -type f \
     \( -name '*.o' -o -name '*.o.d' \) -delete
+  echo "Native object cleanup complete"
 fi
 
 if [[ "${DESKBOXNT_KEEP_SYMBOLS:-0}" == "1" ]]; then
   cp "$build_dir/ntcore" "$symbol_dir/ntcore-unstripped"
 fi
+echo "Packaging stripped NT core"
 "$objcopy" --strip-debug "$build_dir/ntcore" "$package_dir/libntcore.so"
+echo "NT core packaging complete"
 chmod 0755 "$package_dir/libntcore.so"
 
 "$readelf" -h "$package_dir/libntcore.so" | grep -q 'Type:.*EXEC'
