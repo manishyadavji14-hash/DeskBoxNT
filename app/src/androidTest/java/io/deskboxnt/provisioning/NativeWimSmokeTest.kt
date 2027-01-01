@@ -2,6 +2,7 @@ package io.deskboxnt.provisioning
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import io.deskboxnt.provisioning.nativebridge.JniWimEngine
 import io.deskboxnt.provisioning.transfer.OperationControl
 import org.junit.Assert.assertEquals
@@ -20,7 +21,8 @@ class NativeWimSmokeTest {
         val target = File(context.cacheDir, "tiny-professional-root")
         source.delete()
         target.deleteRecursively()
-        context.assets.open("tiny-professional.wim").use { input ->
+        InstrumentationRegistry.getInstrumentation().context.assets
+            .open("tiny-professional.wim").use { input ->
             source.outputStream().use(input::copyTo)
         }
 

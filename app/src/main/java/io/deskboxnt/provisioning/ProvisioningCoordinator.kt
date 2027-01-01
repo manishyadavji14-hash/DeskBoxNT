@@ -35,6 +35,8 @@ class ProvisioningCoordinator(
     private val preparer: ImagePreparer,
     val control: OperationControl,
 ) {
+    private val transitionLock = Any()
+
     fun configureDirect(spec: ArtifactSpec, allowMetered: Boolean): ProvisioningState {
         requireCanConfigure()
         control.reset()
@@ -47,8 +49,8 @@ class ProvisioningCoordinator(
         return states.replace(freshState(spec, SourceKind.LOCAL_IMPORT).copy(sourceUri = uri.toString()))
     }
 
-    fun requestPause() {
-        if (states.snapshot().phase == ProvisioningPhase.COMMITTING) return
+    fun requestPause() = synchronized(transitionLock) {
+        if (states.snapshot().phase == ProvisioningPhase.COMMITTING) return@synchronized
         control.pause()
         states.update {
             it.copy(
@@ -60,8 +62,8 @@ class ProvisioningCoordinator(
         }
     }
 
-    fun requestCancel() {
-        if (states.snapshot().phase == ProvisioningPhase.COMMITTING) return
+    fun requestCancel() = synchronized(transitionLock) {
+        if (states.snapshot().phase == ProvisioningPhase.COMMITTING) return@synchronized
         control.cancel()
         states.update {
             it.copy(
@@ -73,8 +75,8 @@ class ProvisioningCoordinator(
         }
     }
 
-    fun requestTimeout() {
-        if (states.snapshot().phase == ProvisioningPhase.COMMITTING) return
+    fun requestTimeout() = synchronized(transitionLock) {
+        if (states.snapshot().phase == ProvisioningPhase.COMMITTING) return@synchronized
         control.timeout()
         states.update {
             it.copy(
@@ -124,12 +126,21 @@ class ProvisioningCoordinator(
         try {
             control.throwIfStopped()
             val recoveryGeneration = initial.stagingGeneration
-            if (initial.phase == ProvisioningPhase.COMMITTING &&
-                !recoveryGeneration.isNullOrBlank() &&
-                storage.generation(recoveryGeneration).isDirectory
-            ) {
-                complete(recoveryGeneration)
-                return
+            if (!recoveryGeneration.isNullOrBlank()) {
+                if (initial.phase == ProvisioningPhase.COMMITTING) {
+                    if (storage.generation(recoveryGeneration).isDirectory) {
+                        complete(recoveryGeneration)
+                        return
+                    }
+                    if (storage.isPreparedStaging(recoveryGeneration)) {
+                        storage.commitGeneration(recoveryGeneration)
+                        complete(recoveryGeneration)
+                        return
+                    }
+                }
+                if (storage.stagingExists(recoveryGeneration)) {
+                    storage.discardStaging(recoveryGeneration)
+                }
             }
             states.update { it.copy(desiredRunning = true, failureCode = null, failureDetail = null) }
             val spec = catalog.byId(states.snapshot().artifactId)
@@ -214,13 +225,15 @@ class ProvisioningCoordinator(
             }
             control.throwIfStopped()
             preparer.prepare(staging, spec, selected, spec.sha256, wim.version)
-            control.throwIfStopped()
 
-            states.update {
-                it.copy(
-                    phase = ProvisioningPhase.COMMITTING,
-                    progressLabel = "Activating prepared image",
-                )
+            synchronized(transitionLock) {
+                control.throwIfStopped()
+                states.update {
+                    it.copy(
+                        phase = ProvisioningPhase.COMMITTING,
+                        progressLabel = "Activating prepared image",
+                    )
+                }
             }
             storage.commitGeneration(generation)
             complete(generation)

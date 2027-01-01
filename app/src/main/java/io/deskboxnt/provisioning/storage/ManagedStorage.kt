@@ -32,12 +32,19 @@ class ManagedStorage(context: Context) {
 
     fun generation(id: String): File = checkedChild(generationsRoot, id)
 
+    fun stagingExists(id: String): Boolean = stagingGeneration(id).isDirectory
+
+    fun isPreparedStaging(id: String): Boolean {
+        val directory = stagingGeneration(id)
+        return File(directory, ".deskbox/provisioning.json").isFile &&
+            File(directory, ".deskbox/first-boot-plan.json").isFile
+    }
+
     fun availableBytes(): Long = StatFs(contextPath()).availableBytes
 
     fun requireCapacity(imageBytes: Long, extractedBytes: Long) {
-        val safetyMargin = 1536L * 1024L * 1024L
         val existingImageBytes = maxOf(partialImage.length(), verifiedImage.length())
-        val needed = (imageBytes - existingImageBytes).coerceAtLeast(0) + extractedBytes + safetyMargin
+        val needed = requiredAvailableBytes(imageBytes, extractedBytes, existingImageBytes)
         if (availableBytes() < needed) {
             throw ProvisioningException(
                 FailureCode.INSUFFICIENT_STORAGE,
@@ -47,9 +54,8 @@ class ManagedStorage(context: Context) {
     }
 
     fun requireExtractionCapacity(imageTotalBytes: Long) {
-        val estimated = if (imageTotalBytes > 0) imageTotalBytes else 10L * 1024L * 1024L * 1024L
-        val safetyMargin = 1536L * 1024L * 1024L
-        val needed = estimated + safetyMargin
+        val estimated = if (imageTotalBytes > 0) imageTotalBytes else 10L * GIB
+        val needed = estimated + SAFETY_MARGIN
         if (availableBytes() < needed) {
             throw ProvisioningException(
                 FailureCode.INSUFFICIENT_STORAGE,
@@ -152,5 +158,22 @@ class ManagedStorage(context: Context) {
         })
     }
 
-    private fun formatGiB(bytes: Long): String = String.format("%.1f", bytes / 1073741824.0)
+    private fun formatGiB(bytes: Long): String = String.format("%.1f", bytes / GIB.toDouble())
+
+    companion object {
+        internal const val GIB = 1024L * 1024L * 1024L
+        internal const val MINIMUM_TOTAL_CAPACITY = 35L * GIB
+        internal const val SAFETY_MARGIN = 1536L * 1024L * 1024L
+
+        internal fun requiredAvailableBytes(
+            imageBytes: Long,
+            extractedBytes: Long,
+            existingImageBytes: Long,
+        ): Long {
+            val remainingImage = (imageBytes - existingImageBytes).coerceAtLeast(0)
+            val operationNeed = remainingImage + extractedBytes + SAFETY_MARGIN
+            val totalFloorNeed = (MINIMUM_TOTAL_CAPACITY - existingImageBytes).coerceAtLeast(0)
+            return maxOf(operationNeed, totalFloorNeed)
+        }
+    }
 }

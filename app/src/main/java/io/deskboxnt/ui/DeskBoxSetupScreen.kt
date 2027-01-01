@@ -179,7 +179,10 @@ private fun LicensePanel(onOpenTerms: () -> Unit, onAccept: () -> Unit) {
 
 @Composable
 private fun StoragePanel(availableBytes: Long, image: ArtifactSpec) {
-    val required = image.exactBytes + image.expectedExtractedBytes + 1536L * 1024L * 1024L
+    val required = maxOf(
+        image.exactBytes + image.expectedExtractedBytes + 1536L * 1024L * 1024L,
+        35L * 1024L * 1024L * 1024L,
+    )
     PanelCard {
         SectionTitle("Storage")
         Label("Available to DeskBoxNT: ${formatBytes(availableBytes)}")
