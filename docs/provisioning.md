@@ -32,7 +32,11 @@ SHA-256 verification starts from byte zero. A normal Java `MessageDigest` state 
 
 wimlib opens the ESD with WIM integrity checking. Extraction uses the image metadata to choose Professional edition and reports native progress through JNI. Cancellation returns `WIMLIB_PROGRESS_STATUS_ABORT` and leaves only a disposable staging directory.
 
-Android's SELinux policy denies `link()` inside app-private storage, so the Windows image's hard links (for example, `System32` files shared with `WinSxS`) cannot be created there. The vendored wimlib Unix extractor is patched to detect `EACCES`, `EPERM`, `EXDEV`, `EMLINK`, `ENOTSUP` or `ENOSYS` from `link()` and extract each additional name as a byte-identical copy after the first name is fully written. Symbolic links and genuine I/O errors are unchanged. The copies match the WIM's `TOTALBYTES`, which already counts every hard-link name, so the existing storage budget is unchanged. The NT core treats later hard-link requests the same way.
+Android's SELinux policy denies `link()` inside app-private storage, so the Windows image's hard links (for example, `System32` files shared with `WinSxS`) cannot be created there. The vendored wimlib Unix extractor is patched to detect `EACCES`, `EPERM`, `EXDEV`, `EMLINK`, `ENOTSUP` or `ENOSYS` from `link()` and extract each additional name as a byte-identical copy after the first name is fully written. The copies are not sparse, and `TOTALBYTES` already counts every name, so the storage budget covers them. Genuine I/O errors are unchanged.
+
+Extraction uses `WIMLIB_EXTRACT_FLAG_NORPFIX`, so junction targets are not rewritten to staging paths. Those host links are removed before the first desktop session (see `phase4.md`). Before activation, `syncfs` flushes the staged tree, and both parent directories are synced after the atomic rename.
+
+A SHA-256 mismatch deletes the image and its download checkpoint, so Retry downloads or imports it again. If the disk fills, the failure record is written after the partial extraction is deleted, so setup never crash-loops.
 
 ## Atomic activation
 
@@ -51,3 +55,8 @@ The prepared tree contains:
 ```
 
 `libntcore.so` is packaged by Phase 3 and can run the bundled console smoke test as the Windows system account. `guestDriversInjected` remains false. LSASS-backed user creation, guest display/audio drivers and the interactive shell remain Phase 4 work; the provisioning manifest does not claim they occurred.
+
+
+## Generations hold user data
+
+The NT core writes the user's profile, registry journal and files into the active generation. It is not immutable once Windows has run. Provisioning a new generation prunes the others, so re-provisioning would discard that data; there is no user-facing path to re-provision today.

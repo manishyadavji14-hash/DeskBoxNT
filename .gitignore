@@ -10,3 +10,5 @@ local.properties
 native/config/build-*/
 app/src/main/jniLibs/arm64-v8a/libntcore.so
 app/src/main/assets/phase3/phase3-arm64.exe
+app/src/main/assets/session/pntshell.exe
+app/src/main/assets/session/pntui.dll

@@ -5,7 +5,7 @@ DeskBoxNT has four deliberately separated layers.
 1. The Android UI and provisioning service are Kotlin/Compose code.
 2. `libwimextract.so` verifies and extracts Windows images but never executes them.
 3. `libntcore.so` is a user-mode NT kernel executed as a normal Android child process.
-4. Phase 4 adds the Android display session, guest graphics/audio drivers and host GPU/audio brokers.
+4. Phase 4 runs the NT core as a desktop session host; `DesktopActivity` shows it, and `pntshell.exe` is the Windows shell.
 
 Phase 2 creates an app-private generation containing genuine Windows files. Phase 3 can execute one bundled PE32+ ARM64 Windows console test from the signed APK. It does not expose arbitrary applications or a fake desktop.
 
@@ -27,8 +27,8 @@ Each Windows process receives its own PEB, TEBs, handle table and guest address-
 
 The NT core contains win32k and DXGK-side code, but Phase 3 does not package or start a Windows display driver or Android Vulkan broker. It forces `POCKETNT_GPU=0` for the console test.
 
-The desktop scaffold now provides a real `SurfaceView`, a strict versioned display/input protocol, dynamic resolution and DPI policy, Android input routing, broker contracts, and closed Prism/WoW64 hooks. It does not yet connect those contracts to a native session or expose a desktop launch action. The future transport will connect a Windows user-mode display driver to a separately isolated Android Vulkan broker through validated shared rings. Until that path passes physical-device tests, DeskBoxNT does not present a Windows desktop.
+Phase 4 runs the NT core as the session host and shows its frames in a full-screen Android view (`phase4.md`). Until the GPU broker is packaged, it forces `POCKETNT_GPU=0` there too, and WARP draws Direct3D on the CPU. The future broker will connect the Windows user-mode display driver to a separately isolated Android Vulkan process through the validated shared rings in `native/driver/common/protocol.hpp`.
 
 ## Security boundary
 
-Windows child processes share the DeskBoxNT Android UID. Windows security descriptors are compatibility metadata, not an Android isolation mechanism. Phase 3 limits execution to one test embedded in the signed APK. Future shared storage remains opt-in through SAF and a broker.
+Windows child processes share the DeskBoxNT Android UID. Windows security descriptors are compatibility metadata, not an Android isolation mechanism. Phase 3 limits execution to one test embedded in the signed APK. The Phase 4 desktop lets the user run any Windows program in the generation. Those programs can read and write all of DeskBoxNT's app-private data (through `Z:` by path), but not other apps' data or shared storage. Drive `D:` is the app-private exchange folder. Shared storage stays opt-in and is not exposed.

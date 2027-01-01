@@ -40,66 +40,6 @@ data class DesktopDisplayConfiguration(
     }
 }
 
-enum class DesktopInputKind(val wireId: Int) {
-    POINTER_ABSOLUTE(1),
-    POINTER_RELATIVE(2),
-    POINTER_BUTTON(3),
-    POINTER_SCROLL(4),
-    TOUCH_CONTACT(5),
-    KEY(6),
-    TEXT(7),
-    ;
-
-    companion object {
-        fun fromWireId(value: Int): DesktopInputKind = entries.firstOrNull { it.wireId == value }
-            ?: throw ProtocolException("Unknown desktop input kind $value")
-    }
-}
-
-object DesktopInputFlags {
-    const val DOWN = 1
-    const val UP = 1 shl 1
-    const val PRIMARY = 1 shl 2
-    const val HOVER = 1 shl 3
-    const val REPEAT = 1 shl 4
-    const val FROM_MOUSE = 1 shl 5
-    const val FROM_TOUCHPAD = 1 shl 6
-    const val FROM_TOUCHSCREEN = 1 shl 7
-    const val KNOWN_MASK = DOWN or UP or PRIMARY or HOVER or REPEAT or FROM_MOUSE or
-        FROM_TOUCHPAD or FROM_TOUCHSCREEN
-}
-
-data class DesktopInputEvent(
-    val kind: DesktopInputKind,
-    val flags: Int,
-    val deviceId: Int,
-    val timestampNanos: Long,
-    val xFixed: Int = 0,
-    val yFixed: Int = 0,
-    val deltaXFixed: Int = 0,
-    val deltaYFixed: Int = 0,
-    val valueA: Int = 0,
-    val valueB: Int = 0,
-    val codePoint: Int = 0,
-) {
-    fun validated(): DesktopInputEvent {
-        require(flags and DesktopInputFlags.KNOWN_MASK.inv() == 0) { "Input event flags are invalid" }
-        require(deviceId >= 0) { "Input device ID is invalid" }
-        require(timestampNanos >= 0L) { "Input timestamp is invalid" }
-        require(codePoint == 0 || Character.isValidCodePoint(codePoint)) { "Input code point is invalid" }
-        if (kind == DesktopInputKind.KEY) {
-            require(valueA >= 0 && valueB >= 0) { "Key code or scan code is invalid" }
-        }
-        if (kind == DesktopInputKind.TEXT) require(codePoint != 0) { "Text input has no code point" }
-        return this
-    }
-}
-
-enum class PointerMode {
-    TRACKPAD,
-    DIRECT_TOUCH,
-}
-
 data class SurfaceMetrics(
     val width: Int,
     val height: Int,

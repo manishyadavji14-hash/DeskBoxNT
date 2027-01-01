@@ -6,6 +6,7 @@ cd "$repo_root"
 
 ./tools/build_ntcore.sh
 ./tools/build_phase3_guest.sh
+./tools/build_session_guests.sh
 
 ./gradlew --no-daemon --console=plain \
   testDebugUnitTest \

@@ -32,6 +32,21 @@ class ProvisioningStateStore(context: Context) {
         next
     }
 
+    /**
+     * Applies a transition in memory first and then tries to persist it. Used for pause, cancel and failure, which must still
+     * take effect when the disk is full; returns whether the state reached storage.
+     */
+    fun updateBestEffort(transform: (ProvisioningState) -> ProvisioningState): Boolean = synchronized(lock) {
+        val next = transform(mutableState.value)
+        mutableState.value = next
+        try {
+            writeState(next)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun replace(next: ProvisioningState): ProvisioningState = synchronized(lock) {
         writeState(next)
         mutableState.value = next

@@ -30,6 +30,9 @@ interface WimEngine {
     )
 
     fun selectProfessional(images: List<WimImageInfo>, spec: ArtifactSpec): WimImageInfo
+
+    /** Flushes every file of the file system that holds [path] to storage (syncfs). */
+    fun syncFileSystem(path: File)
 }
 
 @Keep
@@ -149,6 +152,14 @@ class JniWimEngine : WimEngine {
         callback: NativeProgressCallback,
     ): Int
     private external fun nativeErrorString(code: Int): String
+    private external fun nativeSyncFs(path: String): Int
+
+    override fun syncFileSystem(path: File) {
+        val errno = nativeSyncFs(path.absolutePath)
+        if (errno != 0) {
+            throw ProvisioningException(FailureCode.INTERNAL, "Could not flush the Windows files to storage (errno $errno).")
+        }
+    }
 
     companion object {
         private const val WIMLIB_ABORTED = 76

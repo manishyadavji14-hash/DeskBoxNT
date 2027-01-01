@@ -33,6 +33,9 @@ internal object Phase3RunFence {
     private const val REAPER_RETRY_MILLIS = 1_000L
     private const val PUBLICATION_RETRY_MILLIS = 500L
 
+    /** A Phase 3 run, or its cleanup, still owns the Windows generation. */
+    fun isBusy(): Boolean = synchronized(lock) { active != null }
+
     fun tryAcquire(context: Context): Lease? = synchronized(lock) {
         if (active != null) return@synchronized null
         Lease(++nextId, NtCoreRunner(context.applicationContext)).also { active = it }

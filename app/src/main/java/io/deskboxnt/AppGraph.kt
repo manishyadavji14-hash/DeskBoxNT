@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import io.deskboxnt.desktop.DesktopActivity
+import io.deskboxnt.desktop.DesktopSession
 import io.deskboxnt.phase3.Phase3StateStore
 import io.deskboxnt.phase3.Phase3TestService
 import io.deskboxnt.provisioning.ProvisioningCoordinator
@@ -39,6 +41,18 @@ class AppGraph(private val context: Context) {
     val phase3 = Phase3StateStore(context)
     val commands = ProvisioningCommands(context, this)
     val phase3Commands = Phase3Commands(context)
+    val desktop = DesktopSession(context) {
+        states.snapshot().takeIf { it.phase == io.deskboxnt.provisioning.model.ProvisioningPhase.COMPLETE }
+            ?.activeGeneration
+            ?.let(storage::generation)
+            ?.takeIf { it.isDirectory }
+    }
+
+    fun openDesktop() {
+        context.startActivity(
+            Intent(context, DesktopActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
 
     val preferences = context.getSharedPreferences("deskbox-ui", Context.MODE_PRIVATE)
 }

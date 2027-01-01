@@ -91,7 +91,7 @@ class ProvisioningCoordinator(
     fun requestPause(): Boolean = synchronized(transitionLock) {
         if (states.snapshot().phase !in PAUSABLE_PHASES) return@synchronized false
         control.pause()
-        states.update {
+        states.updateBestEffort {
             it.copy(
                 phase = ProvisioningPhase.PAUSED,
                 desiredRunning = false,
@@ -105,7 +105,7 @@ class ProvisioningCoordinator(
     fun requestCancel(): Boolean = synchronized(transitionLock) {
         if (states.snapshot().phase !in CANCELLABLE_PHASES) return@synchronized false
         control.cancel()
-        states.update {
+        states.updateBestEffort {
             it.copy(
                 phase = ProvisioningPhase.CANCELLING,
                 desiredRunning = false,
@@ -332,6 +332,8 @@ class ProvisioningCoordinator(
             }
             control.throwIfStopped()
             preparer.prepare(staging, spec, selected, spec.sha256, wim.version)
+            // Every extracted file must be on disk before the state can call the generation complete.
+            wim.syncFileSystem(staging)
 
             synchronized(transitionLock) {
                 control.throwIfStopped()
@@ -515,8 +517,19 @@ class ProvisioningCoordinator(
                 progressTotal = spec.exactBytes,
             )
         }
-        verifier.verify(candidate, spec.exactBytes, spec.sha256, control) { done, total ->
-            states.publishProgress("Verifying SHA-256", done, total)
+        try {
+            verifier.verify(candidate, spec.exactBytes, spec.sha256, control) { done, total ->
+                states.publishProgress("Verifying SHA-256", done, total)
+            }
+        } catch (error: ProvisioningException) {
+            if (error.code == FailureCode.SHA256_MISMATCH) {
+                // The bytes are wrong, not incomplete: retrying must download or import them again, not re-hash them.
+                if (candidate == storage.verifiedImage) storage.discardVerified() else storage.discardPartial()
+                states.updateBestEffort {
+                    it.copy(durableBytes = 0, strongEtag = null, lastModified = null, wimVerified = false)
+                }
+            }
+            throw error
         }
     }
 
@@ -555,28 +568,32 @@ class ProvisioningCoordinator(
         synchronized(transitionLock) {
             val current = states.snapshot()
             if (current.operationId != operationId) return@synchronized
-            if (control.current() == OperationControl.Request.TIMEOUT &&
+            val timedOut = control.current() == OperationControl.Request.TIMEOUT &&
                 current.failureCode == FailureCode.DATA_SYNC_TIME_LIMIT
-            ) {
-                states.update {
-                    it.copy(
-                        phase = ProvisioningPhase.FAILED,
-                        desiredRunning = false,
-                        failureCode = FailureCode.DATA_SYNC_TIME_LIMIT,
-                        failureDetail = "Android ended the data-sync foreground-service allowance. Reopen DeskBoxNT to resume.",
-                    )
-                }
-            } else {
-                states.update {
-                    it.copy(
-                        phase = ProvisioningPhase.FAILED,
-                        desiredRunning = false,
-                        failureCode = code,
-                        failureDetail = detail.take(400),
-                    )
-                }
+            val failed: (ProvisioningState) -> ProvisioningState = {
+                it.copy(
+                    phase = ProvisioningPhase.FAILED,
+                    desiredRunning = false,
+                    failureCode = if (timedOut) FailureCode.DATA_SYNC_TIME_LIMIT else code,
+                    failureDetail = if (timedOut) {
+                        "Android ended the data-sync foreground-service allowance. Reopen DeskBoxNT to resume."
+                    } else {
+                        detail.take(400)
+                    },
+                )
+            }
+            if (!states.updateBestEffort(failed) && current.phase != ProvisioningPhase.COMMITTING) {
+                // Usually a full disk: the partial extraction is disposable and frees the space the record needs.
+                runCatching { storage.discardStaging(current.stagingGeneration) }
+                states.updateBestEffort { failed(it).copy(stagingGeneration = null) }
             }
         }
+
+    /** The worker threw past every handler, as with an OutOfMemoryError: record it instead of crashing the app. */
+    fun recordWorkerCrash(error: Throwable) {
+        val operation = states.snapshot().operationId
+        fail(operation, FailureCode.INTERNAL, "Setup stopped unexpectedly: ${error.javaClass.simpleName}")
+    }
 
     private fun canConfigure(): Boolean {
         val phase = states.snapshot().phase

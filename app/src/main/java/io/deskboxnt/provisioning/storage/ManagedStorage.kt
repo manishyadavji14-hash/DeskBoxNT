@@ -85,6 +85,8 @@ class ManagedStorage(context: Context) {
         }
         try {
             Files.move(staging.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            syncDirectory(destination.parentFile)
+            syncDirectory(staging.parentFile)
         } catch (error: AtomicMoveNotSupportedException) {
             throw ProvisioningException(
                 FailureCode.ATOMIC_COMMIT_UNSUPPORTED,
@@ -167,6 +169,18 @@ class ManagedStorage(context: Context) {
                 return FileVisitResult.CONTINUE
             }
         })
+    }
+
+    private fun syncDirectory(directory: File?) {
+        if (directory == null) return
+        runCatching {
+            val fd = android.system.Os.open(directory.absolutePath, android.system.OsConstants.O_RDONLY, 0)
+            try {
+                android.system.Os.fsync(fd)
+            } finally {
+                android.system.Os.close(fd)
+            }
+        }
     }
 
     private fun formatGiB(bytes: Long): String = String.format(Locale.US, "%.1f", bytes / GIB.toDouble())

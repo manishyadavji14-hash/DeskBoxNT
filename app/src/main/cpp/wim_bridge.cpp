@@ -1,6 +1,10 @@
 #include <jni.h>
 #include <wimlib.h>
 
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <mutex>
@@ -259,7 +263,9 @@ Java_io_deskboxnt_provisioning_nativebridge_JniWimEngine_nativeExtract(
         path.get(), &wim, WIMLIB_OPEN_FLAG_CHECK_INTEGRITY, &progress);
     if (error == 0) {
         error = wimlib_extract_image(
-            wim, image_index, target.get(), WIMLIB_EXTRACT_FLAG_NO_ACLS);
+            wim, image_index, target.get(),
+            // Junction targets stay relative to the image; the session root preparation removes them as host links.
+            WIMLIB_EXTRACT_FLAG_NO_ACLS | WIMLIB_EXTRACT_FLAG_NORPFIX);
     }
     if (wim != nullptr) wimlib_free(wim);
     return error;
@@ -270,4 +276,17 @@ Java_io_deskboxnt_provisioning_nativebridge_JniWimEngine_nativeErrorString(
     JNIEnv* env, jobject, jint code) {
     return env->NewStringUTF(
         wimlib_get_error_string(static_cast<enum wimlib_error_code>(code)));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_deskboxnt_provisioning_nativebridge_JniWimEngine_nativeSyncFs(
+    JNIEnv* env, jobject, jstring path_value) {
+    if (path_value == nullptr) return EINVAL;
+    UtfChars path(env, path_value);
+    if (!path.valid()) return ENOMEM;
+    const int fd = open(path.get(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return errno;
+    const int result = syncfs(fd) == 0 ? 0 : errno;
+    close(fd);
+    return result;
 }

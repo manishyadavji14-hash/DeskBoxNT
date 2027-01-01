@@ -71,6 +71,7 @@ fun DeskBoxSetupScreen(
     onCancel: () -> Unit,
     onDiscard: () -> Unit,
     onRunPhase3Test: () -> Unit,
+    onOpenDesktop: () -> Unit,
     onOpenWindowsTerms: () -> Unit,
     onDismissMessage: () -> Unit,
 ) {
@@ -127,6 +128,7 @@ fun DeskBoxSetupScreen(
                     ProvisioningPhase.COMPLETE -> CompletionPanel(
                         phase3State = phase3State,
                         onRunPhase3Test = onRunPhase3Test,
+                        onOpenDesktop = onOpenDesktop,
                         onDiscard = onDiscard,
                     )
                 }
@@ -330,18 +332,25 @@ private fun FailureActions(onResume: () -> Unit, onDiscard: () -> Unit) {
 private fun CompletionPanel(
     phase3State: Phase3TestState,
     onRunPhase3Test: () -> Unit,
+    onOpenDesktop: () -> Unit,
     onDiscard: () -> Unit,
 ) {
     PanelCard {
-        SectionTitle("Windows image and Phase 3 engine ready")
+        SectionTitle("Windows is ready")
         Label(
-            "The genuine Windows files are prepared. Phase 3 includes a real user-mode NT kernel and a bundled ARM64 Windows console smoke test protected by the APK signature. It does not include the graphical desktop yet.",
+            "The genuine Windows files are prepared and the user-mode NT kernel passed its checks.",
             color = Success,
+        )
+        DeskButton("Open Windows desktop", onClick = onOpenDesktop)
+        Label(
+            "Preview: Start, the taskbar and Windows programs run on the real NT kernel. Graphics are drawn by the CPU until the GPU broker lands, and there is no sound yet.",
+            color = Muted,
+            size = 13,
         )
         if (phase3State.status != Phase3Status.RUNNING &&
             phase3State.status != Phase3Status.STOPPING
         ) {
-            DeskButton("Run real Windows ARM64 console test", onClick = onRunPhase3Test)
+            DeskButton("Run real Windows ARM64 console test", secondary = true, onClick = onRunPhase3Test)
         }
         if (phase3State.status != Phase3Status.IDLE) {
             val statusColor = if (phase3State.status == Phase3Status.PASSED) Success else if (

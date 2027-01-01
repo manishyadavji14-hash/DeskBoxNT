@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
                 onCancel = { runCommand(graph.commands::cancel) },
                 onDiscard = { runCommand(graph.commands::discardTemporaryData) },
                 onRunPhase3Test = { runCommand(graph.phase3Commands::runArm64SmokeTest) },
+                onOpenDesktop = { runCommand(graph::openDesktop) },
                 onOpenWindowsTerms = { openUrl("https://www.microsoft.com/software-download/windows11arm64") },
                 onDismissMessage = { transientMessage = null },
             )

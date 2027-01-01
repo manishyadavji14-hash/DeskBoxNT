@@ -1799,14 +1799,14 @@ static void load_display_keys() {
     if (RegNode* machine = reg_child(*g_root, u"MACHINE")) {
         const HostGpuInfo& hw = host_gpu_info();
         std::u16string name = host_gpu_name();
-        if (name.empty()) name = u"PocketNT Graphics (Vulkan)";
+        if (name.empty()) name = u"DeskBoxNT Graphics (Vulkan)";
         char id_buf[96];
         std::snprintf(id_buf, sizeof id_buf, "PCI\\VEN_%04X&DEV_%04X&SUBSYS_00000000&REV_00",
                       hw.valid ? hw.vendor_id : 0x1010u, hw.valid ? hw.device_id : 0x4E54u);
         const std::u16string match_id = widen(id_buf);
         const std::u16string ver = u"10." + widen(std::to_string(g_config.build)) + u".1.0";
-        const std::u16string bios = hw.valid ? u"PocketNT Vulkan " + widen(hw.driver_name + (hw.driver_info.empty() ? "" : " " + hw.driver_info))
-                                             : std::u16string(u"PocketNT");
+        const std::u16string bios = hw.valid ? u"DeskBoxNT Vulkan " + widen(hw.driver_name + (hw.driver_info.empty() ? "" : " " + hw.driver_info))
+                                             : std::u16string(u"DeskBoxNT");
         const u64 dedicated = win32k::gpu_dedicated_memory();
         const std::u16string video_key = u"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Video\\{504E5400-0001-4000-8000-000000000002}\\0000";
 
@@ -1825,7 +1825,7 @@ static void load_display_keys() {
                 RegNode& ctrl = ensure(*ccs, u"Control", false);
                 RegNode& vid0 = ensure(ensure(ensure(ctrl, u"Video", true), u"{504E5400-0001-4000-8000-000000000002}", true), u"0000", true);
                 set_sz(vid0, u"DriverDesc", name);
-                set_sz(vid0, u"ProviderName", u"PocketNT");
+                set_sz(vid0, u"ProviderName", u"DeskBoxNT");
                 set_sz(vid0, u"DriverVersion", ver);
                 set_sz(vid0, u"DriverDate", u"1-1-2026");
                 set_sz(vid0, u"MatchingDeviceId", match_id);
@@ -2360,7 +2360,7 @@ void registry_init(const std::string& root, const std::u16string& user_sid) {
     // The image's own name is the one of the machine it was made on.
     for (const char16_t* k : {u"ComputerName", u"ActiveComputerName"}) {
         RegNode& name = ensure(ensure(ensure(ensure(*system, widen(set), false), u"Control", false), u"ComputerName", false), k, false);
-        set_sz(name, u"ComputerName", u"POCKETNT");
+        set_sz(name, u"ComputerName", u"DESKBOXNT");
     }
 
     // The user has no password, and nobody can log on from elsewhere.
@@ -2464,8 +2464,8 @@ void registry_init(const std::string& root, const std::u16string& user_sid) {
     RegNode* tcp = system.get();
     for (const std::u16string& k : {widen(set), std::u16string(u"Services"), std::u16string(u"Tcpip"), std::u16string(u"Parameters")})
         tcp = &ensure(*tcp, k, false);
-    set_sz(*tcp, u"Hostname", u"PocketNT");
-    set_sz(*tcp, u"NV Hostname", u"PocketNT");
+    set_sz(*tcp, u"Hostname", u"DeskBoxNT");
+    set_sz(*tcp, u"NV Hostname", u"DeskBoxNT");
 
     RegNode& services = ensure(ensure(*system, widen(set), false), u"Services", false);
     for (const char16_t* stack : {u"Tcpip", u"Tcpip6"}) {

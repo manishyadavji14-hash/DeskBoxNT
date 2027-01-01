@@ -67,7 +67,7 @@ class ImagePreparer {
             put("requestedUser", "user")
             put("oobe", "HOST_MANAGED_AFTER_EXPLICIT_LICENSE_ACCEPTANCE")
             put("activationPolicy", "WINDOWS_DEFAULT_NO_BYPASS")
-            put("requiresNtCore", false)
+            put("requiresNtCore", true)
             put("requiresPhase4Desktop", true)
         }
         writeSynced(File(deskBoxDirectory, "first-boot-plan.json"), firstBoot.toString(2))

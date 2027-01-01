@@ -115,6 +115,7 @@ class Phase3TestService : Service() {
         }
 
     private fun executeRun(token: RunToken): RunOutcome = try {
+        check(!graph.desktop.isActive()) { "Shut the Windows desktop down before running the console test." }
         val generation = graph.states.snapshot().activeGeneration
             ?: error("No active Windows generation is prepared.")
         val result = token.lease.runner.run(

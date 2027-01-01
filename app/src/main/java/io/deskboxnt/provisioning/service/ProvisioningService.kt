@@ -119,6 +119,10 @@ class ProvisioningService : Service() {
             worker = scope.launch {
                 try {
                     graph.coordinator.run(resumeBeforeRun, runAdmission, allowTimeoutResume)
+                } catch (error: Throwable) {
+                    // A full disk can make even the failure record unwritable; never let that crash-loop the app.
+                    android.util.Log.e("DeskBoxNT", "provisioning worker", error)
+                    runCatching { graph.coordinator.recordWorkerCrash(error) }
                 } finally {
                     commands.trySend(Command.WorkerFinished(id, startId))
                 }
