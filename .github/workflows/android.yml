@@ -44,4 +44,4 @@ jobs:
           zig version
 
       - name: Validate JVM tests, lint, native engines and APK size
-        run: ./tools/release_gate.sh
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865" ./tools/release_gate.sh
