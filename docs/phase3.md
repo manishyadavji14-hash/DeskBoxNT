@@ -73,5 +73,5 @@ The service reports pass only when all three conditions hold:
 - Physical-device execution is the Phase 3 acceptance test.
 - No arbitrary Windows programs are exposed.
 - No Prism or WoW64 path is exposed.
-- No graphical session, SurfaceView, GPU broker, sound broker or input bridge is started.
+- The desktop host, protocol and broker contracts exist only as an unconnected scaffold; no graphical session is started.
 - The full desktop remains Phase 4.

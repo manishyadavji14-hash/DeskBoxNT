@@ -27,7 +27,7 @@ Each Windows process receives its own PEB, TEBs, handle table and guest address-
 
 The NT core contains win32k and DXGK-side code, but Phase 3 does not package or start a Windows display driver or Android Vulkan broker. It forces `POCKETNT_GPU=0` for the console test.
 
-Phase 4 will connect a Windows user-mode display driver to a separately isolated Android Vulkan broker through validated shared rings. The UI will host a real `SurfaceView`. Until that path exists, DeskBoxNT does not present a Windows desktop.
+The desktop scaffold now provides a real `SurfaceView`, a strict versioned display/input protocol, dynamic resolution and DPI policy, Android input routing, broker contracts, and closed Prism/WoW64 hooks. It does not yet connect those contracts to a native session or expose a desktop launch action. The future transport will connect a Windows user-mode display driver to a separately isolated Android Vulkan broker through validated shared rings. Until that path passes physical-device tests, DeskBoxNT does not present a Windows desktop.
 
 ## Security boundary
 
