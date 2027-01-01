@@ -27,6 +27,17 @@ class StateRecoveryTest {
     }
 
     @Test
+    fun throttlesIntermediateProgressButKeepsCompletion() {
+        val store = ProvisioningStateStore(context)
+        store.publishProgress("Downloading", 1, 100)
+        store.publishProgress("Downloading", 2, 100)
+        assertEquals(1L, store.snapshot().progressDone)
+
+        store.publishProgress("Downloading", 100, 100)
+        assertEquals(100L, store.snapshot().progressDone)
+    }
+
+    @Test
     fun reloadsDurableTransferCheckpoint() {
         ProvisioningStateStore(context).replace(
             ProvisioningState(

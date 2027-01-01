@@ -36,9 +36,9 @@ class NativeWimSmokeTest {
             assertEquals("26300", images.single().build)
             assertEquals("10251", images.single().serviceBuild)
 
-            engine.verify(source, OperationControl()) { _, _, _ -> }
+            engine.verify(source, OperationControl()) { _, _, _, _ -> }
             assertTrue(target.mkdirs())
-            engine.extract(source, 1, target, OperationControl()) { _, _, _ -> }
+            engine.extract(source, 1, target, OperationControl()) { _, _, _, _ -> }
             assertTrue(File(target, "Windows/System32/ntdll.dll").isFile)
         } finally {
             source.delete()

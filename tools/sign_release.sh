@@ -12,9 +12,19 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 build_tools="$ANDROID_SDK_ROOT/build-tools/35.0.0"
 unsigned="$repo_root/app/build/outputs/apk/release/app-release-unsigned.apk"
 aligned="$repo_root/app/build/outputs/apk/release/app-release-aligned.apk"
-output="$repo_root/dist/DeskBoxNT-0.3.0-phase3-alpha1-arm64.apk"
+metadata="$repo_root/app/build/outputs/apk/release/output-metadata.json"
+version_name="$(python3 - "$metadata" <<'PY'
+import json, re, sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    value = json.load(stream)["elements"][0]["versionName"]
+if not re.fullmatch(r"[A-Za-z0-9._-]+", value):
+    raise SystemExit("unsafe versionName")
+print(value)
+PY
+)"
+output="$repo_root/dist/DeskBoxNT-${version_name}-arm64.apk"
 
-[[ -f "$unsigned" ]] || { echo "Build the release APK first" >&2; exit 1; }
+[[ -f "$unsigned" && -f "$metadata" ]] || { echo "Build the release APK first" >&2; exit 1; }
 mkdir -p "$repo_root/dist"
 
 "$build_tools/zipalign" -f -P 16 4 "$unsigned" "$aligned"

@@ -1,12 +1,13 @@
 package io.deskboxnt.provisioning.prepare
 
+import android.util.AtomicFile
+import io.deskboxnt.phase3.Arm64PeValidator
 import io.deskboxnt.provisioning.model.ArtifactSpec
 import io.deskboxnt.provisioning.model.FailureCode
 import io.deskboxnt.provisioning.model.ProvisioningException
 import io.deskboxnt.provisioning.model.WimImageInfo
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 
 class ImagePreparer {
     fun prepare(
@@ -24,6 +25,15 @@ class ImagePreparer {
             ?: throw ProvisioningException(FailureCode.IMAGE_UNSUPPORTED, "The extracted image has no ARM64 ntdll.dll.")
         if (ntdll.length() < 64 * 1024) {
             throw ProvisioningException(FailureCode.IMAGE_UNSUPPORTED, "The extracted ntdll.dll is not plausible.")
+        }
+        try {
+            Arm64PeValidator.validate(ntdll, requireConsole = false)
+        } catch (error: IllegalArgumentException) {
+            throw ProvisioningException(
+                FailureCode.IMAGE_UNSUPPORTED,
+                "The extracted ntdll.dll is not a valid ARM64 PE32+ image.",
+                error,
+            )
         }
 
         val deskBoxDirectory = File(root, ".deskbox")
@@ -68,9 +78,15 @@ class ImagePreparer {
 
     private fun writeSynced(file: File, content: String) {
         file.parentFile?.mkdirs()
-        FileOutputStream(file).use { output ->
-            output.write(content.toByteArray(Charsets.UTF_8))
-            output.fd.sync()
+        val atomic = AtomicFile(file)
+        val stream = atomic.startWrite()
+        try {
+            stream.write(content.toByteArray(Charsets.UTF_8))
+            stream.flush()
+            atomic.finishWrite(stream)
+        } catch (error: Exception) {
+            atomic.failWrite(stream)
+            throw error
         }
     }
 }

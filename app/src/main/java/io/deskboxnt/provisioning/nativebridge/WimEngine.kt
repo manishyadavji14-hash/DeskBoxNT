@@ -3,6 +3,7 @@ package io.deskboxnt.provisioning.nativebridge
 import androidx.annotation.Keep
 import io.deskboxnt.provisioning.model.ArtifactSpec
 import io.deskboxnt.provisioning.model.FailureCode
+import io.deskboxnt.provisioning.model.ProgressUnit
 import io.deskboxnt.provisioning.model.ProvisioningException
 import io.deskboxnt.provisioning.model.WimImageInfo
 import io.deskboxnt.provisioning.transfer.OperationControl
@@ -17,7 +18,7 @@ interface WimEngine {
     fun verify(
         source: File,
         control: OperationControl,
-        onProgress: (String, Long, Long) -> Unit,
+        onProgress: (String, Long, Long, ProgressUnit) -> Unit,
     )
 
     fun extract(
@@ -25,7 +26,7 @@ interface WimEngine {
         imageIndex: Int,
         target: File,
         control: OperationControl,
-        onProgress: (String, Long, Long) -> Unit,
+        onProgress: (String, Long, Long, ProgressUnit) -> Unit,
     )
 
     fun selectProfessional(images: List<WimImageInfo>, spec: ArtifactSpec): WimImageInfo
@@ -34,13 +35,19 @@ interface WimEngine {
 @Keep
 class NativeProgressCallback(
     private val control: OperationControl,
-    private val receiver: (String, Long, Long) -> Unit,
+    private val receiver: (String, Long, Long, ProgressUnit) -> Unit,
 ) {
     @Keep
     fun onProgress(kind: Int, completed: Long, total: Long): Boolean {
         if (control.current() != OperationControl.Request.NONE) return false
-        receiver(progressName(kind), completed, total)
+        receiver(progressName(kind), completed, total, progressUnit(kind))
         return true
+    }
+
+    private fun progressUnit(kind: Int): ProgressUnit = when (kind) {
+        1, 3 -> ProgressUnit.FILES
+        2, 4 -> ProgressUnit.BYTES
+        else -> ProgressUnit.ITEMS
     }
 
     private fun progressName(kind: Int): String = when (kind) {
@@ -88,7 +95,7 @@ class JniWimEngine : WimEngine {
     override fun verify(
         source: File,
         control: OperationControl,
-        onProgress: (String, Long, Long) -> Unit,
+        onProgress: (String, Long, Long, ProgressUnit) -> Unit,
     ) {
         val result = nativeVerify(source.absolutePath, NativeProgressCallback(control, onProgress))
         if (result != 0) handleOperationResult(result, control)
@@ -99,7 +106,7 @@ class JniWimEngine : WimEngine {
         imageIndex: Int,
         target: File,
         control: OperationControl,
-        onProgress: (String, Long, Long) -> Unit,
+        onProgress: (String, Long, Long, ProgressUnit) -> Unit,
     ) {
         val result = nativeExtract(
             source.absolutePath,
@@ -114,8 +121,15 @@ class JniWimEngine : WimEngine {
         WimImageSelector.selectProfessional(images, spec)
 
     private fun handleOperationResult(code: Int, control: OperationControl) {
-        if (control.current() != OperationControl.Request.NONE || code == WIMLIB_ABORTED) {
-            throw io.deskboxnt.provisioning.transfer.OperationStopped(control.current())
+        val request = control.current()
+        if (request != OperationControl.Request.NONE) {
+            throw io.deskboxnt.provisioning.transfer.OperationStopped(request)
+        }
+        if (code == WIMLIB_ABORTED) {
+            throw ProvisioningException(
+                FailureCode.WIM_ERROR,
+                "wimlib aborted without an active pause, cancel or timeout request.",
+            )
         }
         throw nativeFailure(code, nativeErrorString(code))
     }

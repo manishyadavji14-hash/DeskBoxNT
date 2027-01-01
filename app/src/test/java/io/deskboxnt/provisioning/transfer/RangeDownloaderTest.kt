@@ -106,6 +106,34 @@ class RangeDownloaderTest {
     }
 
     @Test
+    fun rejectsContentRangeIntegerOverflow() {
+        val offset = 1
+        withServer({ _ ->
+            response(
+                status = "206 Partial Content",
+                headers = mapOf(
+                    "Content-Range" to "bytes 999999999999999999999-${data.lastIndex}/${data.size}",
+                ),
+                body = data.copyOfRange(offset, data.size),
+            )
+        }) { server ->
+            val file = temporaryFile().apply { writeBytes(data.copyOfRange(0, offset)) }
+            try {
+                val error = assertThrows(ProvisioningException::class.java) {
+                    downloader().download(
+                        spec(server), file,
+                        RangeDownloader.ResumeState(offset.toLong(), null, null),
+                        OperationControl(), {}, {}, { _, _ -> },
+                    )
+                }
+                assertEquals(FailureCode.INVALID_RANGE, error.code)
+            } finally {
+                file.delete()
+            }
+        }
+    }
+
+    @Test
     fun rejectsEncodedRangeBytes() = withServer({ _ ->
         response(
             status = "200 OK",

@@ -3,12 +3,11 @@
 
 #include <chrono>
 #include <cstdint>
+#include <mutex>
 #include <sstream>
 #include <string>
 
 namespace {
-
-JavaVM* g_vm = nullptr;
 
 std::string json_escape(const char* value) {
     if (value == nullptr) return "";
@@ -54,22 +53,34 @@ private:
 class ProgressContext {
 public:
     ProgressContext(JNIEnv* env, jobject callback) {
-        env->GetJavaVM(&vm_);
-        callback_ = env->NewGlobalRef(callback);
+        if (callback == nullptr || env->GetJavaVM(&vm_) != JNI_OK) return;
         jclass cls = env->GetObjectClass(callback);
+        if (cls == nullptr) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            return;
+        }
         method_ = env->GetMethodID(cls, "onProgress", "(IJJ)Z");
         env->DeleteLocalRef(cls);
+        if (method_ == nullptr) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            return;
+        }
+        callback_ = env->NewGlobalRef(callback);
+        if (callback_ == nullptr && env->ExceptionCheck()) env->ExceptionClear();
     }
 
     ~ProgressContext() {
-        if (callback_ == nullptr) return;
+        if (callback_ == nullptr || vm_ == nullptr) return;
         bool attached = false;
         JNIEnv* env = environment(attached);
         if (env != nullptr) env->DeleteGlobalRef(callback_);
         if (attached) vm_->DetachCurrentThread();
     }
 
+    bool valid() const { return vm_ != nullptr && callback_ != nullptr && method_ != nullptr; }
+
     enum wimlib_progress_status report(int kind, uint64_t completed, uint64_t total) {
+        std::lock_guard<std::mutex> guard(report_mutex_);
         const auto now = std::chrono::steady_clock::now();
         if (completed != total && last_report_.time_since_epoch().count() != 0 &&
             now - last_report_ < std::chrono::milliseconds(100)) {
@@ -79,7 +90,7 @@ public:
 
         bool attached = false;
         JNIEnv* env = environment(attached);
-        if (env == nullptr || callback_ == nullptr || method_ == nullptr) {
+        if (env == nullptr || !valid()) {
             if (attached) vm_->DetachCurrentThread();
             return WIMLIB_PROGRESS_STATUS_ABORT;
         }
@@ -87,6 +98,7 @@ public:
             callback_, method_, static_cast<jint>(kind),
             static_cast<jlong>(completed), static_cast<jlong>(total));
         const bool exception = env->ExceptionCheck();
+        if (exception) env->ExceptionClear();
         if (attached) vm_->DetachCurrentThread();
         return (!exception && keep_going == JNI_TRUE)
             ? WIMLIB_PROGRESS_STATUS_CONTINUE
@@ -96,6 +108,7 @@ public:
 private:
     JNIEnv* environment(bool& attached) {
         attached = false;
+        if (vm_ == nullptr) return nullptr;
         JNIEnv* env = nullptr;
         const jint status = vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
         if (status == JNI_OK) return env;
@@ -108,6 +121,7 @@ private:
     JavaVM* vm_ = nullptr;
     jobject callback_ = nullptr;
     jmethodID method_ = nullptr;
+    std::mutex report_mutex_;
     std::chrono::steady_clock::time_point last_report_{};
 };
 
@@ -116,6 +130,9 @@ enum wimlib_progress_status progress_callback(
     union wimlib_progress_info* info,
     void* opaque) {
     auto* context = static_cast<ProgressContext*>(opaque);
+    if (context == nullptr || info == nullptr || !context->valid()) {
+        return WIMLIB_PROGRESS_STATUS_ABORT;
+    }
     switch (message) {
         case WIMLIB_PROGRESS_MSG_EXTRACT_FILE_STRUCTURE:
             return context->report(1, info->extract.current_file_count, info->extract.end_file_count);
@@ -158,15 +175,13 @@ int open_wim(
 
 }  // namespace
 
-extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
-    g_vm = vm;
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) {
     if (wimlib_global_init(0) != 0) return JNI_ERR;
     return JNI_VERSION_1_6;
 }
 
 extern "C" JNIEXPORT void JNICALL JNI_OnUnload(JavaVM*, void*) {
     wimlib_global_cleanup();
-    g_vm = nullptr;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -178,8 +193,11 @@ Java_io_deskboxnt_provisioning_nativebridge_JniWimEngine_nativeVersion(
 extern "C" JNIEXPORT jstring JNICALL
 Java_io_deskboxnt_provisioning_nativebridge_JniWimEngine_nativeInspect(
     JNIEnv* env, jobject, jstring path_value) {
+    if (path_value == nullptr) {
+        return env->NewStringUTF(error_json(WIMLIB_ERR_INVALID_PARAM).c_str());
+    }
     UtfChars path(env, path_value);
-    if (!path.valid()) return env->NewStringUTF(error_json(WIMLIB_ERR_NOMEM).c_str());
+    if (!path.valid()) return nullptr;
 
     WIMStruct* wim = nullptr;
     const int error = open_wim(path.get(), &wim, 0);
@@ -210,8 +228,10 @@ extern "C" JNIEXPORT jint JNICALL
 Java_io_deskboxnt_provisioning_nativebridge_JniWimEngine_nativeVerify(
     JNIEnv* env, jobject, jstring path_value, jobject callback) {
     UtfChars path(env, path_value);
-    if (!path.valid()) return WIMLIB_ERR_NOMEM;
+    if (!path.valid()) return path_value == nullptr ? WIMLIB_ERR_INVALID_PARAM : WIMLIB_ERR_NOMEM;
+    if (callback == nullptr) return WIMLIB_ERR_INVALID_PARAM;
     ProgressContext progress(env, callback);
+    if (!progress.valid()) return WIMLIB_ERR_INVALID_PARAM;
     WIMStruct* wim = nullptr;
     int error = open_wim(path.get(), &wim, 0, &progress);
     if (error == 0) error = wimlib_verify_wim(wim, 0);
@@ -225,9 +245,15 @@ Java_io_deskboxnt_provisioning_nativebridge_JniWimEngine_nativeExtract(
     jstring target_value, jobject callback) {
     UtfChars path(env, path_value);
     UtfChars target(env, target_value);
-    if (!path.valid() || !target.valid()) return WIMLIB_ERR_NOMEM;
+    if (!path.valid() || !target.valid()) {
+        return path_value == nullptr || target_value == nullptr
+            ? WIMLIB_ERR_INVALID_PARAM
+            : WIMLIB_ERR_NOMEM;
+    }
+    if (callback == nullptr) return WIMLIB_ERR_INVALID_PARAM;
 
     ProgressContext progress(env, callback);
+    if (!progress.valid()) return WIMLIB_ERR_INVALID_PARAM;
     WIMStruct* wim = nullptr;
     int error = open_wim(
         path.get(), &wim, WIMLIB_OPEN_FLAG_CHECK_INTEGRITY, &progress);

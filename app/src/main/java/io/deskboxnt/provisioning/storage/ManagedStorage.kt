@@ -12,6 +12,7 @@ import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.Locale
 
 class ManagedStorage(context: Context) {
     private val sourceRoot = File(context.noBackupFilesDir, "images")
@@ -110,6 +111,16 @@ class ManagedStorage(context: Context) {
         if (!id.isNullOrBlank()) deleteTree(stagingGeneration(id))
     }
 
+    fun pruneGenerations(keepId: String) {
+        generationsRoot.listFiles()?.forEach { candidate ->
+            if (candidate.isDirectory && candidate.name != keepId &&
+                candidate.name.matches(Regex("^[A-Za-z0-9._-]{1,96}$"))
+            ) {
+                deleteTree(candidate)
+            }
+        }
+    }
+
     fun promoteVerifiedImage() {
         if (verifiedImage.exists() && !verifiedImage.delete()) {
             throw ProvisioningException(FailureCode.INTERNAL, "Could not replace the old verified image")
@@ -158,7 +169,7 @@ class ManagedStorage(context: Context) {
         })
     }
 
-    private fun formatGiB(bytes: Long): String = String.format("%.1f", bytes / GIB.toDouble())
+    private fun formatGiB(bytes: Long): String = String.format(Locale.US, "%.1f", bytes / GIB.toDouble())
 
     companion object {
         internal const val GIB = 1024L * 1024L * 1024L

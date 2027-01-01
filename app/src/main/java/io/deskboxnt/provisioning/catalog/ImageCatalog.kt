@@ -6,6 +6,7 @@ import io.deskboxnt.provisioning.model.FailureCode
 import io.deskboxnt.provisioning.model.ProvisioningException
 import org.json.JSONObject
 import java.net.URI
+import java.util.Locale
 
 class ImageCatalog private constructor(
     val version: String,
@@ -44,7 +45,7 @@ class ImageCatalog private constructor(
                         url = item.getString("url"),
                         exactBytes = item.getLong("exactBytes"),
                         expectedExtractedBytes = item.getLong("expectedExtractedBytes"),
-                        sha256 = item.getString("sha256").lowercase(),
+                        sha256 = item.getString("sha256").lowercase(Locale.ROOT),
                         cleartextTransportProtectedByPinnedHash =
                             item.optBoolean("cleartextTransportProtectedByPinnedHash", false),
                     )
@@ -62,7 +63,7 @@ class ImageCatalog private constructor(
             require(shaPattern.matches(spec.sha256)) { "Invalid SHA-256" }
             require(spec.architecture.equals("arm64", ignoreCase = true)) { "Only ARM64 images are accepted" }
             val uri = URI(spec.url)
-            require(uri.host?.lowercase() in allowedHosts) { "Unapproved image host" }
+            require(uri.host?.lowercase(Locale.ROOT) in allowedHosts) { "Unapproved image host" }
             require(uri.scheme == "https" ||
                 (uri.scheme == "http" && spec.cleartextTransportProtectedByPinnedHash)
             ) { "Insecure image URL without a pinned hash" }

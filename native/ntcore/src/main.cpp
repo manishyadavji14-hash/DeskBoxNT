@@ -1,13 +1,17 @@
 // pocketnt: runs a 64-bit Windows program natively on Linux/Android, with this process
 // standing in for the NT kernel.
 #include <sys/stat.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -64,7 +68,72 @@ static bool host_file(const std::string& p) {
     return stat(p.c_str(), &sb) == 0 && S_ISREG(sb.st_mode);
 }
 
+static bool publish_process_identity(const char* path) {
+    std::ifstream input("/proc/self/stat");
+    std::string stat_line;
+    if (!std::getline(input, stat_line)) return false;
+    const size_t command_end = stat_line.rfind(')');
+    if (command_end == std::string::npos || command_end + 2 >= stat_line.size()) return false;
+
+    std::istringstream fields(stat_line.substr(command_end + 2));
+    std::string value;
+    unsigned long long start_ticks = 0;
+    for (int field = 3; field <= 22; ++field) {
+        if (!(fields >> value)) return false;
+        if (field == 22) {
+            char* end = nullptr;
+            errno = 0;
+            start_ticks = std::strtoull(value.c_str(), &end, 10);
+            if (errno != 0 || end == value.c_str() || *end != '\0') return false;
+        }
+    }
+
+    const int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) return false;
+    char identity[96];
+    const int length = std::snprintf(identity, sizeof identity, "%d %llu\n",
+                                     static_cast<int>(getpid()), start_ticks);
+    bool ok = length > 0 && length < static_cast<int>(sizeof identity);
+    size_t written = 0;
+    while (ok && written < static_cast<size_t>(length)) {
+        const ssize_t n = write(fd, identity + written, static_cast<size_t>(length) - written);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) ok = false;
+        else written += static_cast<size_t>(n);
+    }
+    if (ok && fsync(fd) != 0) ok = false;
+    if (close(fd) != 0) ok = false;
+    return ok;
+}
+
 int main(int argc, char** argv) {
+    if (std::getenv("DESKBOXNT_ISOLATE_PROCESS_GROUP") != nullptr) {
+        if (setpgid(0, 0) != 0 && getpgrp() != getpid()) {
+            std::fprintf(stderr, "deskboxnt: could not isolate the NT process group: %s\n",
+                         std::strerror(errno));
+            return 125;
+        }
+        if (setenv("DESKBOXNT_CONTAINED_PROCESS_GROUP", "1", 1) != 0) {
+            std::fprintf(stderr, "deskboxnt: could not mark the contained process group: %s\n",
+                         std::strerror(errno));
+            return 125;
+        }
+        const char* identity_path = std::getenv("DESKBOXNT_IDENTITY_FILE");
+        if (identity_path == nullptr) {
+            std::fprintf(stderr, "deskboxnt: no contained process identity path was provided\n");
+            return 125;
+        }
+        if (!publish_process_identity(identity_path)) {
+            std::fprintf(stderr, "deskboxnt: could not publish the contained process identity\n");
+            return 125;
+        }
+        if (unsetenv("DESKBOXNT_IDENTITY_FILE") != 0 ||
+            unsetenv("DESKBOXNT_ISOLATE_PROCESS_GROUP") != 0) {
+            std::fprintf(stderr, "deskboxnt: could not seal the contained process environment: %s\n",
+                         std::strerror(errno));
+            return 125;
+        }
+    }
     signal(SIGPIPE, SIG_IGN);  // a write to a closed pipe fails with EPIPE (STATUS_PIPE_BROKEN)
     std::string root;
     int i = 1;

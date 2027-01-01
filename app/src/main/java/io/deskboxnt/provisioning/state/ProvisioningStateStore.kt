@@ -2,6 +2,7 @@ package io.deskboxnt.provisioning.state
 
 import android.content.Context
 import android.util.AtomicFile
+import io.deskboxnt.provisioning.model.ProgressUnit
 import io.deskboxnt.provisioning.model.ProvisioningPhase
 import io.deskboxnt.provisioning.model.ProvisioningState
 import io.deskboxnt.provisioning.model.SourceKind
@@ -15,6 +16,7 @@ class ProvisioningStateStore(context: Context) {
     private val lock = Any()
     private val file = AtomicFile(File(context.filesDir, "provisioning-state-v1.json"))
     private val mutableState = MutableStateFlow(readState())
+    private var lastProgressNanos = 0L
 
     val state: StateFlow<ProvisioningState> = mutableState.asStateFlow()
 
@@ -36,10 +38,27 @@ class ProvisioningStateStore(context: Context) {
         next
     }
 
-    fun publishProgress(label: String, done: Long, total: Long) {
-        update(persist = false) {
-            it.copy(progressLabel = label, progressDone = done, progressTotal = total)
-        }
+    fun publishProgress(
+        label: String,
+        done: Long,
+        total: Long,
+        unit: ProgressUnit = ProgressUnit.BYTES,
+    ) = synchronized(lock) {
+        val current = mutableState.value
+        val now = System.nanoTime()
+        val force = label != current.progressLabel ||
+            unit != current.progressUnit ||
+            done == 0L ||
+            (total > 0L && done >= total) ||
+            now - lastProgressNanos >= PROGRESS_INTERVAL_NANOS
+        if (!force) return@synchronized
+        lastProgressNanos = now
+        mutableState.value = current.copy(
+            progressLabel = label,
+            progressUnit = unit,
+            progressDone = done,
+            progressTotal = total,
+        )
     }
 
     private fun readState(): ProvisioningState {
@@ -85,6 +104,7 @@ class ProvisioningStateStore(context: Context) {
         put("strongEtag", state.strongEtag ?: JSONObject.NULL)
         put("lastModified", state.lastModified ?: JSONObject.NULL)
         put("progressLabel", state.progressLabel)
+        put("progressUnit", state.progressUnit.name)
         put("progressDone", state.progressDone)
         put("progressTotal", state.progressTotal)
         put("selectedImageIndex", state.selectedImageIndex)
@@ -113,6 +133,7 @@ class ProvisioningStateStore(context: Context) {
         strongEtag = json.optNullableString("strongEtag"),
         lastModified = json.optNullableString("lastModified"),
         progressLabel = json.optString("progressLabel"),
+        progressUnit = enumValueOrDefault(json.optString("progressUnit"), ProgressUnit.BYTES),
         progressDone = json.optLong("progressDone", 0),
         progressTotal = json.optLong("progressTotal", 0),
         selectedImageIndex = json.optInt("selectedImageIndex", 0),
@@ -128,4 +149,8 @@ class ProvisioningStateStore(context: Context) {
 
     private fun JSONObject.optNullableString(name: String): String? =
         if (isNull(name)) null else optString(name).takeIf { it.isNotEmpty() }
+
+    companion object {
+        private const val PROGRESS_INTERVAL_NANOS = 200_000_000L
+    }
 }

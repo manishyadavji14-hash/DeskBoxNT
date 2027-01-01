@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -37,8 +38,10 @@ import androidx.compose.ui.unit.sp
 import io.deskboxnt.phase3.Phase3Status
 import io.deskboxnt.phase3.Phase3TestState
 import io.deskboxnt.provisioning.model.ArtifactSpec
+import io.deskboxnt.provisioning.model.ProgressUnit
 import io.deskboxnt.provisioning.model.ProvisioningPhase
 import io.deskboxnt.provisioning.model.ProvisioningState
+import io.deskboxnt.provisioning.storage.ManagedStorage
 import java.util.Locale
 
 private val Navy = Color(0xFF071827)
@@ -187,15 +190,16 @@ private fun LicensePanel(onOpenTerms: () -> Unit, onAccept: () -> Unit) {
 
 @Composable
 private fun StoragePanel(availableBytes: Long, image: ArtifactSpec) {
-    val required = maxOf(
-        image.exactBytes + image.expectedExtractedBytes + 1536L * 1024L * 1024L,
-        35L * 1024L * 1024L * 1024L,
+    val required = ManagedStorage.requiredAvailableBytes(
+        imageBytes = image.exactBytes,
+        extractedBytes = image.expectedExtractedBytes,
+        existingImageBytes = 0,
     )
     PanelCard {
         SectionTitle("Storage")
         Label("Available to DeskBoxNT: ${formatBytes(availableBytes)}")
         Label(
-            "This image needs about ${formatBytes(required)} free: the 6 GB source, ${formatBytes(image.expectedExtractedBytes)} of Windows files and a safety margin.",
+            "This image needs about ${formatBytes(required)} free: the ${formatBytes(image.exactBytes)} source, ${formatBytes(image.expectedExtractedBytes)} of Windows files and a safety margin.",
             color = Muted,
         )
     }
@@ -233,7 +237,8 @@ private fun StatePanel(state: ProvisioningState) {
         if (state.progressTotal > 0) {
             ProgressBar(state.fraction)
             Label(
-                "${formatBytes(state.progressDone)} of ${formatBytes(state.progressTotal)}  " +
+                "${formatProgress(state.progressDone, state.progressUnit)} of " +
+                    "${formatProgress(state.progressTotal, state.progressUnit)}  " +
                     "(${String.format(Locale.US, "%.1f", state.fraction * 100)}%)",
                 color = Muted,
                 size = 13,
@@ -263,7 +268,7 @@ private fun SourceActions(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { onAllowMeteredChange(!allowMetered) }
+                .clickable(role = Role.Checkbox) { onAllowMeteredChange(!allowMetered) }
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -402,7 +407,7 @@ private fun DeskButton(
             .fillMaxWidth()
             .background(if (secondary) PanelLight else Blue, RoundedCornerShape(10.dp))
             .border(1.dp, if (secondary) Cyan else Blue, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -447,6 +452,12 @@ private fun Label(
             textAlign = textAlign,
         ),
     )
+}
+
+private fun formatProgress(value: Long, unit: ProgressUnit): String = when (unit) {
+    ProgressUnit.BYTES -> formatBytes(value)
+    ProgressUnit.FILES -> "$value files"
+    ProgressUnit.ITEMS -> value.toString()
 }
 
 private fun formatBytes(bytes: Long): String {

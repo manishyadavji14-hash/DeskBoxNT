@@ -7,6 +7,7 @@ import android.net.Uri
 import io.deskboxnt.provisioning.catalog.ImageCatalog
 import io.deskboxnt.provisioning.model.ArtifactSpec
 import io.deskboxnt.provisioning.model.FailureCode
+import io.deskboxnt.provisioning.model.ProgressUnit
 import io.deskboxnt.provisioning.model.ProvisioningException
 import io.deskboxnt.provisioning.model.ProvisioningPhase
 import io.deskboxnt.provisioning.model.ProvisioningState
@@ -22,6 +23,17 @@ import io.deskboxnt.provisioning.transfer.SafImporter
 import io.deskboxnt.provisioning.verify.Sha256Verifier
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+class ProvisioningRunAdmission {
+    private val valid = AtomicBoolean(true)
+
+    fun invalidate(): Boolean = valid.getAndSet(false)
+
+    internal fun isValid(): Boolean = valid.get()
+}
 
 class ProvisioningCoordinator(
     private val context: Context,
@@ -36,21 +48,48 @@ class ProvisioningCoordinator(
     val control: OperationControl,
 ) {
     private val transitionLock = Any()
+    private val executionLock = ReentrantLock()
 
-    fun configureDirect(spec: ArtifactSpec, allowMetered: Boolean): ProvisioningState {
-        requireCanConfigure()
-        control.reset()
-        return states.replace(freshState(spec, SourceKind.DIRECT).copy(allowMetered = allowMetered))
+    fun configureDirect(
+        spec: ArtifactSpec,
+        allowMetered: Boolean,
+        admission: ProvisioningRunAdmission,
+    ): ProvisioningState? = executionLock.withLock {
+        synchronized(transitionLock) {
+            if (!admission.isValid() || !canConfigure()) return@withLock null
+            control.reset()
+            val configured = states.replace(
+                freshState(spec, SourceKind.DIRECT).copy(allowMetered = allowMetered),
+            )
+            if (!admission.isValid()) {
+                control.timeout()
+                return@withLock null
+            }
+            configured
+        }
     }
 
-    fun configureImport(spec: ArtifactSpec, uri: Uri): ProvisioningState {
-        requireCanConfigure()
-        control.reset()
-        return states.replace(freshState(spec, SourceKind.LOCAL_IMPORT).copy(sourceUri = uri.toString()))
+    fun configureImport(
+        spec: ArtifactSpec,
+        uri: Uri,
+        admission: ProvisioningRunAdmission,
+    ): ProvisioningState? = executionLock.withLock {
+        synchronized(transitionLock) {
+            if (!admission.isValid() || !canConfigure()) return@withLock null
+            control.reset()
+            val configured = states.replace(
+                freshState(spec, SourceKind.LOCAL_IMPORT).copy(sourceUri = uri.toString()),
+            )
+            if (!admission.isValid()) {
+                control.timeout()
+                return@withLock null
+            }
+            configured
+        }
     }
 
-    fun requestPause() = synchronized(transitionLock) {
-        if (states.snapshot().phase == ProvisioningPhase.COMMITTING) return@synchronized
+    fun requestPause(): Boolean = synchronized(transitionLock) {
+        if (states.snapshot().phase !in PAUSABLE_PHASES) return@synchronized false
         control.pause()
         states.update {
             it.copy(
@@ -60,10 +99,11 @@ class ProvisioningCoordinator(
                 failureDetail = null,
             )
         }
+        true
     }
 
-    fun requestCancel() = synchronized(transitionLock) {
-        if (states.snapshot().phase == ProvisioningPhase.COMMITTING) return@synchronized
+    fun requestCancel(): Boolean = synchronized(transitionLock) {
+        if (states.snapshot().phase !in CANCELLABLE_PHASES) return@synchronized false
         control.cancel()
         states.update {
             it.copy(
@@ -73,54 +113,116 @@ class ProvisioningCoordinator(
                 failureDetail = null,
             )
         }
+        true
     }
 
-    fun requestTimeout() = synchronized(transitionLock) {
-        if (states.snapshot().phase == ProvisioningPhase.COMMITTING) return@synchronized
+    fun signalTimeout(admission: ProvisioningRunAdmission): Boolean {
+        if (!admission.invalidate()) return false
+        val current = states.snapshot()
+        if (current.phase == ProvisioningPhase.COMMITTING || current.terminal) return false
         control.timeout()
-        states.update {
-            it.copy(
-                phase = ProvisioningPhase.FAILED,
-                desiredRunning = false,
-                failureCode = FailureCode.DATA_SYNC_TIME_LIMIT,
-                failureDetail = "Android ended the data-sync foreground-service allowance. Reopen DeskBoxNT to resume.",
-            )
+        return true
+    }
+
+    fun requestTimeout(admission: ProvisioningRunAdmission): Boolean = executionLock.withLock {
+        synchronized(transitionLock) {
+            val current = states.snapshot()
+            if (admission.isValid() ||
+                control.current() != OperationControl.Request.TIMEOUT ||
+                current.phase !in TIMEOUT_PHASES ||
+                current.operationId.isBlank()
+            ) {
+                return@withLock false
+            }
+            states.update {
+                it.copy(
+                    phase = ProvisioningPhase.FAILED,
+                    desiredRunning = false,
+                    failureCode = FailureCode.DATA_SYNC_TIME_LIMIT,
+                    failureDetail = "Android ended the data-sync foreground-service allowance. Reopen DeskBoxNT to resume.",
+                )
+            }
+            true
         }
     }
 
-    fun finishCancellation() {
-        storage.discardStaging(states.snapshot().stagingGeneration)
+    fun pauseForServiceShutdown(admission: ProvisioningRunAdmission) {
+        admission.invalidate()
+        if (control.current() != OperationControl.Request.NONE) return
+        synchronized(transitionLock) {
+            if (states.snapshot().phase in PAUSABLE_PHASES) control.pauseIfNone()
+        }
+    }
+
+    fun finishCancellation() = executionLock.withLock {
+        finishCancellationExclusive()
+    }
+
+    private fun finishCancellationExclusive() {
+        val stagingGeneration = synchronized(transitionLock) {
+            val phase = states.snapshot().phase
+            check(phase == ProvisioningPhase.CANCELLING || phase == ProvisioningPhase.CANCELLED) {
+                "Cancellation cleanup was requested from $phase."
+            }
+            states.snapshot().stagingGeneration
+        }
+        storage.discardStaging(stagingGeneration)
         storage.discardPartial()
         storage.discardVerified()
         releaseSourceGrant()
-        states.update {
-            it.copy(
-                phase = ProvisioningPhase.CANCELLED,
-                desiredRunning = false,
-                durableBytes = 0,
-                wimVerified = false,
-                strongEtag = null,
-                lastModified = null,
-                sourceUri = null,
-                failureCode = FailureCode.CANCELLED,
-                failureDetail = null,
-            )
+        synchronized(transitionLock) {
+            states.update {
+                it.copy(
+                    phase = ProvisioningPhase.CANCELLED,
+                    desiredRunning = false,
+                    durableBytes = 0,
+                    wimVerified = false,
+                    strongEtag = null,
+                    lastModified = null,
+                    sourceUri = null,
+                    stagingGeneration = null,
+                    failureCode = FailureCode.CANCELLED,
+                    failureDetail = null,
+                )
+            }
         }
     }
 
-    fun requestResume() {
+    fun requestResume(): Boolean = synchronized(transitionLock) {
+        val phase = states.snapshot().phase
+        if (phase !in RESUMABLE_PHASES) return@synchronized false
         control.reset()
         states.update {
             it.copy(
-                phase = if (it.phase == ProvisioningPhase.COMPLETE) it.phase else ProvisioningPhase.CONFIGURED,
-                desiredRunning = it.phase != ProvisioningPhase.COMPLETE,
+                phase = ProvisioningPhase.CONFIGURED,
+                desiredRunning = true,
                 failureCode = null,
                 failureDetail = null,
             )
         }
+        true
     }
 
-    fun run() {
+    fun run(
+        resumeBeforeRun: Boolean,
+        admission: ProvisioningRunAdmission,
+        allowTimeoutResume: Boolean,
+    ) = executionLock.withLock {
+        val admitted = synchronized(transitionLock) {
+            if (!admission.isValid() ||
+                (control.current() == OperationControl.Request.TIMEOUT && !allowTimeoutResume)
+            ) {
+                false
+            } else {
+                if (resumeBeforeRun) requestResume()
+                true
+            }
+        }
+        if (!admitted) return@withLock
+        runExclusive()
+    }
+
+    private fun runExclusive() {
         val initial = states.snapshot()
         if (initial.phase == ProvisioningPhase.COMPLETE || initial.artifactId.isBlank()) return
         try {
@@ -142,7 +244,12 @@ class ProvisioningCoordinator(
                     storage.discardStaging(recoveryGeneration)
                 }
             }
-            states.update { it.copy(desiredRunning = true, failureCode = null, failureDetail = null) }
+            synchronized(transitionLock) {
+                control.throwIfStopped()
+                states.update {
+                    it.copy(desiredRunning = true, failureCode = null, failureDetail = null)
+                }
+            }
             val spec = catalog.byId(states.snapshot().artifactId)
             storage.requireCapacity(spec.exactBytes, spec.expectedExtractedBytes)
 
@@ -172,8 +279,8 @@ class ProvisioningCoordinator(
                         progressTotal = 0,
                     )
                 }
-                wim.verify(verified, control) { label, done, total ->
-                    states.publishProgress(label, done, total)
+                wim.verify(verified, control) { label, done, total, unit ->
+                    states.publishProgress(label, done, total, unit)
                 }
                 states.update { it.copy(wimVerified = true) }
             }
@@ -211,8 +318,8 @@ class ProvisioningCoordinator(
                     progressTotal = 0,
                 )
             }
-            wim.extract(verified, selected.index, staging, control) { label, done, total ->
-                states.publishProgress(label, done, total)
+            wim.extract(verified, selected.index, staging, control) { label, done, total, unit ->
+                states.publishProgress(label, done, total, unit)
             }
 
             states.update {
@@ -238,39 +345,61 @@ class ProvisioningCoordinator(
             storage.commitGeneration(generation)
             complete(generation)
         } catch (stopped: OperationStopped) {
-            when (stopped.request) {
-                OperationControl.Request.PAUSE -> states.update {
-                    it.copy(
-                        phase = ProvisioningPhase.PAUSED,
-                        desiredRunning = false,
-                        failureCode = null,
-                        failureDetail = null,
-                    )
-                }
-                OperationControl.Request.CANCEL -> finishCancellation()
-                OperationControl.Request.TIMEOUT -> {
-                    storage.discardStaging(states.snapshot().stagingGeneration)
-                    states.update {
-                        it.copy(
-                            phase = ProvisioningPhase.FAILED,
-                            desiredRunning = false,
-                            failureCode = FailureCode.DATA_SYNC_TIME_LIMIT,
-                            failureDetail = "Android ended the data-sync foreground-service allowance. Reopen DeskBoxNT to resume.",
-                        )
+            val request = synchronized(transitionLock) {
+                control.current().takeUnless { it == OperationControl.Request.NONE } ?: stopped.request
+            }
+            when (request) {
+                OperationControl.Request.PAUSE -> synchronized(transitionLock) {
+                    if (control.current() == OperationControl.Request.PAUSE) {
+                        states.update {
+                            it.copy(
+                                phase = ProvisioningPhase.PAUSED,
+                                desiredRunning = false,
+                                failureCode = null,
+                                failureDetail = null,
+                            )
+                        }
                     }
                 }
-                OperationControl.Request.NONE -> Unit
+                OperationControl.Request.CANCEL -> finishCancellationExclusive()
+                OperationControl.Request.TIMEOUT -> synchronized(transitionLock) {
+                    if (states.snapshot().phase != ProvisioningPhase.COMMITTING) {
+                        states.update {
+                            it.copy(
+                                phase = ProvisioningPhase.FAILED,
+                                desiredRunning = false,
+                                failureCode = FailureCode.DATA_SYNC_TIME_LIMIT,
+                                failureDetail = "Android ended the data-sync foreground-service allowance. Reopen DeskBoxNT to resume.",
+                            )
+                        }
+                    }
+                }
+                OperationControl.Request.NONE -> fail(
+                    initial.operationId,
+                    FailureCode.INTERNAL,
+                    "Provisioning stopped without a pause, cancel or timeout request.",
+                )
             }
         } catch (error: ProvisioningException) {
-            fail(error.code, error.message ?: error.code)
-        } catch (error: Throwable) {
-            fail(FailureCode.INTERNAL, error.message ?: error.javaClass.simpleName)
+            fail(initial.operationId, error.code, error.message ?: error.code)
+        } catch (error: Exception) {
+            fail(initial.operationId, FailureCode.INTERNAL, error.message ?: error.javaClass.simpleName)
         }
     }
 
-    fun discardTemporaryData() {
-        control.cancel()
-        val snapshot = states.snapshot()
+    fun discardTemporaryData() = executionLock.withLock {
+        discardTemporaryDataExclusive()
+    }
+
+    private fun discardTemporaryDataExclusive() {
+        val snapshot = synchronized(transitionLock) {
+            val current = states.snapshot()
+            check(current.phase != ProvisioningPhase.COMMITTING) {
+                "Cannot discard while a prepared generation is being activated."
+            }
+            control.cancel()
+            current
+        }
         storage.discardStaging(snapshot.stagingGeneration)
         storage.discardPartial()
         storage.discardVerified()
@@ -281,6 +410,7 @@ class ProvisioningCoordinator(
                     durableBytes = 0,
                     sourceUri = null,
                     progressLabel = "Windows image prepared; source ESD removed",
+                    progressUnit = ProgressUnit.ITEMS,
                     progressDone = 1,
                     progressTotal = 1,
                 )
@@ -409,31 +539,48 @@ class ProvisioningCoordinator(
                 phase = ProvisioningPhase.COMPLETE,
                 desiredRunning = false,
                 activeGeneration = generation,
+                stagingGeneration = null,
                 progressLabel = "Windows image prepared for the Phase 3 engine",
+                progressUnit = ProgressUnit.ITEMS,
                 progressDone = 1,
                 progressTotal = 1,
                 failureCode = null,
                 failureDetail = null,
             )
         }
+        runCatching { storage.pruneGenerations(generation) }
     }
 
-    private fun fail(code: String, detail: String) {
-        states.update {
-            it.copy(
-                phase = ProvisioningPhase.FAILED,
-                desiredRunning = false,
-                failureCode = code,
-                failureDetail = detail.take(400),
-            )
+    private fun fail(operationId: String, code: String, detail: String) =
+        synchronized(transitionLock) {
+            val current = states.snapshot()
+            if (current.operationId != operationId) return@synchronized
+            if (control.current() == OperationControl.Request.TIMEOUT &&
+                current.failureCode == FailureCode.DATA_SYNC_TIME_LIMIT
+            ) {
+                states.update {
+                    it.copy(
+                        phase = ProvisioningPhase.FAILED,
+                        desiredRunning = false,
+                        failureCode = FailureCode.DATA_SYNC_TIME_LIMIT,
+                        failureDetail = "Android ended the data-sync foreground-service allowance. Reopen DeskBoxNT to resume.",
+                    )
+                }
+            } else {
+                states.update {
+                    it.copy(
+                        phase = ProvisioningPhase.FAILED,
+                        desiredRunning = false,
+                        failureCode = code,
+                        failureDetail = detail.take(400),
+                    )
+                }
+            }
         }
-    }
 
-    private fun requireCanConfigure() {
+    private fun canConfigure(): Boolean {
         val phase = states.snapshot().phase
-        check(phase == ProvisioningPhase.IDLE || phase == ProvisioningPhase.CANCELLED) {
-            "The previous provisioning operation has not stopped."
-        }
+        return phase == ProvisioningPhase.IDLE || phase == ProvisioningPhase.CANCELLED
     }
 
     private fun freshState(spec: ArtifactSpec, source: SourceKind): ProvisioningState = ProvisioningState(
@@ -450,5 +597,23 @@ class ProvisioningCoordinator(
     private fun isMetered(): Boolean {
         val manager = context.getSystemService(ConnectivityManager::class.java)
         return manager?.isActiveNetworkMetered ?: true
+    }
+
+    companion object {
+        private val PAUSABLE_PHASES = setOf(
+            ProvisioningPhase.CONFIGURED,
+            ProvisioningPhase.TRANSFERRING,
+            ProvisioningPhase.VERIFYING,
+            ProvisioningPhase.VERIFIED,
+            ProvisioningPhase.INSPECTING,
+            ProvisioningPhase.EXTRACTING,
+            ProvisioningPhase.PREPARING,
+        )
+        private val CANCELLABLE_PHASES = PAUSABLE_PHASES + setOf(
+            ProvisioningPhase.PAUSED,
+            ProvisioningPhase.FAILED,
+        )
+        private val TIMEOUT_PHASES = CANCELLABLE_PHASES
+        private val RESUMABLE_PHASES = CANCELLABLE_PHASES
     }
 }

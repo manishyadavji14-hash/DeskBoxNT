@@ -22,6 +22,12 @@ enum class SourceKind {
     LOCAL_IMPORT,
 }
 
+enum class ProgressUnit {
+    BYTES,
+    FILES,
+    ITEMS,
+}
+
 data class ArtifactSpec(
     val id: String,
     val displayName: String,
@@ -65,6 +71,7 @@ data class ProvisioningState(
     val strongEtag: String? = null,
     val lastModified: String? = null,
     val progressLabel: String = "",
+    val progressUnit: ProgressUnit = ProgressUnit.BYTES,
     val progressDone: Long = 0,
     val progressTotal: Long = 0,
     val selectedImageIndex: Int = 0,

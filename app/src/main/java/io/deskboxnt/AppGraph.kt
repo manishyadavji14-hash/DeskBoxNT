@@ -1,5 +1,6 @@
 package io.deskboxnt
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -56,13 +57,27 @@ class ProvisioningCommands(
     private val graph: AppGraph,
 ) {
     fun startDirect(allowMetered: Boolean) {
-        graph.coordinator.configureDirect(graph.catalog.defaultImage(), allowMetered)
-        send(ProvisioningService.ACTION_START)
+        send(
+            Intent(context, ProvisioningService::class.java)
+                .setAction(ProvisioningService.ACTION_CONFIGURE_DIRECT)
+                .putExtra(ProvisioningService.EXTRA_ALLOW_METERED, allowMetered),
+        )
     }
 
     fun startImport(uri: Uri) {
-        graph.coordinator.configureImport(graph.catalog.defaultImage(), uri)
-        send(ProvisioningService.ACTION_START)
+        send(
+            Intent(context, ProvisioningService::class.java)
+                .setAction(ProvisioningService.ACTION_CONFIGURE_IMPORT)
+                .setData(uri)
+                .apply {
+                    clipData = ClipData.newRawUri("Windows ESD", uri)
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+                    )
+                }
+                .putExtra(ProvisioningService.EXTRA_SOURCE_URI, uri.toString()),
+        )
     }
 
     fun pause() = send(ProvisioningService.ACTION_PAUSE)
@@ -83,7 +98,10 @@ class ProvisioningCommands(
     fun discardTemporaryData() = send(ProvisioningService.ACTION_DISCARD)
 
     private fun send(action: String) {
-        val intent = Intent(context, ProvisioningService::class.java).setAction(action)
+        send(Intent(context, ProvisioningService::class.java).setAction(action))
+    }
+
+    private fun send(intent: Intent) {
         ContextCompat.startForegroundService(context, intent)
     }
 }

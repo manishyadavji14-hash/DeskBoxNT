@@ -17,6 +17,7 @@
 
 #include <cerrno>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -378,7 +379,9 @@ struct Request {
             ::close(sock);
             signal(SIGHUP, SIG_DFL);
             signal(SIGTSTP, SIG_DFL);
-            if (r.sid != sid) setsid();  // a service's: not the terminal's
+            if (r.sid != sid && std::getenv("DESKBOXNT_CONTAINED_PROCESS_GROUP") == nullptr) {
+                setsid();  // a service's: not the terminal's
+            }
             std::vector<int> own(fds.begin() + 2 + (r.alive ? 1 : 0), fds.end());
             if (r.what == Request::Gpu) exec_gpu(own);
             if (r.what == Request::GpuInfo) exec_gpu_info(own);

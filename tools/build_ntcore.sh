@@ -45,7 +45,7 @@ mkdir -p "$build_dir" "$symbol_dir" "$package_dir"
   -DCMAKE_MAKE_PROGRAM="$ninja_bin" \
   -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a \
-  -DANDROID_PLATFORM=android-29 \
+  -DANDROID_PLATFORM=android-31 \
   -DCMAKE_BUILD_TYPE=Release >/dev/null
 "$cmake_bin" --build "$build_dir" --target ntcore
 
@@ -56,10 +56,13 @@ chmod 0755 "$package_dir/libntcore.so"
 
 "$readelf" -h "$package_dir/libntcore.so" | grep -q 'Type:.*EXEC'
 "$readelf" -h "$package_dir/libntcore.so" | grep -q 'Machine:.*AArch64'
-if "$readelf" -l "$package_dir/libntcore.so" | awk '/LOAD/{print $NF}' | grep -qv '^0x4000$'; then
-  echo "libntcore.so has a LOAD segment below 16 KiB alignment" >&2
-  exit 1
-fi
+while read -r alignment; do
+  value=$((alignment))
+  if (( value < 16384 || (value & (value - 1)) != 0 )); then
+    echo "libntcore.so has invalid LOAD alignment $alignment" >&2
+    exit 1
+  fi
+done < <("$readelf" -l "$package_dir/libntcore.so" | awk '/LOAD/{print $NF}' | sort -u)
 
 expected_hash_file="$repo_root/native/ntcore/EXPECTED-ARM64.sha256"
 if [[ -f "$expected_hash_file" ]]; then

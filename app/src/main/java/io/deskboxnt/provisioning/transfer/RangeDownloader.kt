@@ -6,8 +6,10 @@ import io.deskboxnt.provisioning.model.ProvisioningException
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 
 class OperationControl {
@@ -16,6 +18,7 @@ class OperationControl {
     private val request = AtomicReference(Request.NONE)
 
     fun pause() = request.set(Request.PAUSE)
+    fun pauseIfNone() = request.compareAndSet(Request.NONE, Request.PAUSE)
     fun cancel() = request.set(Request.CANCEL)
     fun timeout() = request.set(Request.TIMEOUT)
     fun reset() = request.set(Request.NONE)
@@ -86,14 +89,6 @@ class RangeDownloader(
                         requireExactLength(connection.contentLengthLong, spec.exactBytes)
                     }
                     HttpURLConnection.HTTP_PARTIAL -> validatePartialResponse(connection, offset, spec.exactBytes)
-                    416 -> {
-                        val total = parseUnsatisfiedTotal(connection.getHeaderField("Content-Range"))
-                        if (offset == spec.exactBytes && total == spec.exactBytes) return
-                        throw ProvisioningException(
-                            FailureCode.REMOTE_SIZE_MISMATCH,
-                            "The server rejected the saved range.",
-                        )
-                    }
                     else -> throw ProvisioningException(
                         FailureCode.REMOTE_UNAVAILABLE,
                         "Microsoft's server returned HTTP $status.",
@@ -115,8 +110,9 @@ class RangeDownloader(
                 output.seek(offset)
                 var checkpointBytes = offset
                 var checkpointTime = System.nanoTime()
+                var lastDataTime = checkpointTime
                 val buffer = ByteArray(256 * 1024)
-                connection.inputStream.buffered(buffer.size).use { input ->
+                connection.inputStream.use { input ->
                     while (offset < spec.exactBytes) {
                         control.throwIfStopped()
                         if (!isNetworkAllowed()) {
@@ -126,13 +122,35 @@ class RangeDownloader(
                             )
                         }
                         val maximum = minOf(buffer.size.toLong(), spec.exactBytes - offset).toInt()
-                        val read = input.read(buffer, 0, maximum)
+                        val read: Int
+                        try {
+                            read = input.read(buffer, 0, maximum)
+                        } catch (_: SocketTimeoutException) {
+                            control.throwIfStopped()
+                            if (System.nanoTime() - lastDataTime >= NO_DATA_TIMEOUT_NANOS) {
+                                throw ProvisioningException(
+                                    FailureCode.REMOTE_UNAVAILABLE,
+                                    "No image data arrived for 30 minutes.",
+                                )
+                            }
+                            continue
+                        }
                         if (read < 0) {
                             throw ProvisioningException(
                                 FailureCode.REMOTE_TRUNCATED,
                                 "The download ended at $offset of ${spec.exactBytes} bytes.",
                             )
                         }
+                        if (read == 0) {
+                            if (System.nanoTime() - lastDataTime >= NO_DATA_TIMEOUT_NANOS) {
+                                throw ProvisioningException(
+                                    FailureCode.REMOTE_UNAVAILABLE,
+                                    "No image data arrived for 30 minutes.",
+                                )
+                            }
+                            continue
+                        }
+                        lastDataTime = System.nanoTime()
                         output.write(buffer, 0, read)
                         offset += read
                         onProgress(offset, spec.exactBytes)
@@ -147,7 +165,13 @@ class RangeDownloader(
                             checkpointTime = now
                         }
                     }
-                    if (input.read() != -1) {
+                    val extra = try {
+                        input.read()
+                    } catch (_: SocketTimeoutException) {
+                        control.throwIfStopped()
+                        -1
+                    }
+                    if (extra != -1) {
                         throw ProvisioningException(
                             FailureCode.REMOTE_OVERRUN,
                             "The server sent more than ${spec.exactBytes} bytes.",
@@ -184,8 +208,8 @@ class RangeDownloader(
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 15_000
-                readTimeout = 30_000
-                setRequestProperty("User-Agent", "DeskBoxNT/0.2 Android")
+                readTimeout = 5_000
+                setRequestProperty("User-Agent", "DeskBoxNT/0.3 Android")
                 setRequestProperty("Accept-Encoding", "identity")
                 if (offset > 0) {
                     setRequestProperty("Range", "bytes=$offset-")
@@ -199,17 +223,25 @@ class RangeDownloader(
                 connection.disconnect()
                 throw ProvisioningException(FailureCode.REMOTE_UNAVAILABLE, "Too many redirects")
             }
-            val location = connection.getHeaderField("Location")
-                ?: throw ProvisioningException(FailureCode.REMOTE_UNAVAILABLE, "Redirect without Location")
-            val next = URI(url.toString()).resolve(location).toURL()
-            connection.disconnect()
+            val next = try {
+                val location = connection.getHeaderField("Location")
+                    ?: throw ProvisioningException(FailureCode.REMOTE_UNAVAILABLE, "Redirect without Location")
+                URI(url.toString()).resolve(location).toURL()
+            } finally {
+                connection.disconnect()
+            }
+            if (url.protocol.equals("https", ignoreCase = true) &&
+                !next.protocol.equals("https", ignoreCase = true)
+            ) {
+                throw ProvisioningException(FailureCode.REMOTE_UNAVAILABLE, "HTTPS redirect downgraded to cleartext HTTP")
+            }
             url = next
         }
         throw ProvisioningException(FailureCode.REMOTE_UNAVAILABLE, "Could not open the image URL")
     }
 
     private fun validateUrl(url: URL) {
-        if (url.host.lowercase() !in allowedHosts) {
+        if (url.host.lowercase(Locale.ROOT) !in allowedHosts) {
             throw ProvisioningException(FailureCode.REMOTE_UNAVAILABLE, "Redirected to an unapproved host")
         }
         if (url.protocol != "https" && url.protocol != "http") {
@@ -231,24 +263,22 @@ class RangeDownloader(
             ?: throw ProvisioningException(FailureCode.INVALID_RANGE, "Missing Content-Range")
         val match = CONTENT_RANGE.matchEntire(value.trim())
             ?: throw ProvisioningException(FailureCode.INVALID_RANGE, "Malformed Content-Range")
-        val start = match.groupValues[1].toLong()
-        val end = match.groupValues[2].toLong()
-        val total = match.groupValues[3].toLong()
+        val start = match.groupValues[1].toLongOrNull()
+        val end = match.groupValues[2].toLongOrNull()
+        val total = match.groupValues[3].toLongOrNull()
+        if (start == null || end == null || total == null) {
+            throw ProvisioningException(FailureCode.INVALID_RANGE, "Content-Range integer overflow")
+        }
         if (start != offset || end < start || total != expected || end >= total) {
             throw ProvisioningException(FailureCode.INVALID_RANGE, "Unexpected Content-Range: $value")
         }
         requireExactLength(connection.contentLengthLong, end - start + 1)
     }
 
-    private fun parseUnsatisfiedTotal(value: String?): Long? {
-        val match = value?.trim()?.let { UNSATISFIED_RANGE.matchEntire(it) } ?: return null
-        return match.groupValues[1].toLongOrNull()
-    }
-
     companion object {
         private const val CHECKPOINT_BYTES = 16L * 1024L * 1024L
         private const val CHECKPOINT_NANOS = 5_000_000_000L
+        private const val NO_DATA_TIMEOUT_NANOS = 30L * 60L * 1_000_000_000L
         private val CONTENT_RANGE = Regex("bytes (\\d+)-(\\d+)/(\\d+)")
-        private val UNSATISFIED_RANGE = Regex("bytes \\*/(\\d+)")
     }
 }

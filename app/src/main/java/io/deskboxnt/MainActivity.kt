@@ -1,6 +1,7 @@
 package io.deskboxnt
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -10,12 +11,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.deskboxnt.ui.DeskBoxSetupScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val graph by lazy { (application as DeskBoxApplication).graph }
@@ -24,11 +30,10 @@ class MainActivity : ComponentActivity() {
     private val openImage = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
         try {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             graph.commands.startImport(uri)
             transientMessage = null
         } catch (error: Exception) {
-            transientMessage = "Could not retain access to the selected ESD: ${error.message}"
+            transientMessage = "Could not hand the selected ESD to setup: ${error.message}"
         }
     }
 
@@ -51,12 +56,16 @@ class MainActivity : ComponentActivity() {
             val phase3State by graph.phase3.state.collectAsStateWithLifecycle()
             val image = graph.catalog.defaultImage()
             val accepted = graph.preferences.getBoolean(PREFERENCE_LICENSE_ACCEPTED, false)
+            var availableBytes by remember { mutableLongStateOf(0L) }
+            LaunchedEffect(state.phase) {
+                availableBytes = withContext(Dispatchers.IO) { graph.storage.availableBytes() }
+            }
 
             DeskBoxSetupScreen(
                 state = state,
                 phase3State = phase3State,
                 image = image,
-                availableBytes = graph.storage.availableBytes(),
+                availableBytes = availableBytes,
                 licenseAcceptedInitially = accepted,
                 transientMessage = transientMessage,
                 onAcceptLicense = {
@@ -102,7 +111,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openUrl(value: String) {
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(value)))
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(value)))
+        } catch (_: ActivityNotFoundException) {
+            transientMessage = "No browser is available to open the Windows license page."
+        }
     }
 
     companion object {

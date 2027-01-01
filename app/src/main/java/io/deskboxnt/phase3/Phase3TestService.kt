@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.AtomicFile
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import io.deskboxnt.DeskBoxApplication
@@ -21,20 +22,26 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 
 class Phase3TestService : Service() {
     private data class RunToken(
-        val id: Long,
+        val lease: Phase3RunFence.Lease,
         var latestStartId: Int,
         var timedOut: Boolean = false,
+        var jobStarted: Boolean = false,
+        var started: Boolean = false,
+    )
+
+    private data class RunOutcome(
+        val state: Phase3TestState,
+        val result: NtCoreResult? = null,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val graph by lazy { (application as DeskBoxApplication).graph }
-    private val runner by lazy { NtCoreRunner(this) }
     private val runLock = Any()
-    private var nextRunId = 0L
+    private val startLock = Any()
+    @Volatile private var latestDeliveredStartId = 0
     private var activeRun: RunToken? = null
 
     override fun onCreate() {
@@ -47,45 +54,74 @@ class Phase3TestService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action != ACTION_RUN) {
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-        promoteToForeground("Starting genuine Windows ARM64 test")
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
+        synchronized(startLock) start@{
+            latestDeliveredStartId = maxOf(latestDeliveredStartId, startId)
+            if (intent?.action != ACTION_RUN) {
+                stopSelf(startId)
+                return@start START_NOT_STICKY
+            }
+            promoteToForeground("Starting genuine Windows ARM64 test")
 
-        val token = synchronized(runLock) {
-            val current = activeRun
-            if (current != null) {
-                current.latestStartId = maxOf(current.latestStartId, startId)
-                null
-            } else {
-                RunToken(++nextRunId, startId).also { created ->
-                    activeRun = created
-                    graph.phase3.set(
+            val existing = synchronized(runLock) {
+                activeRun?.also { it.latestStartId = maxOf(it.latestStartId, startId) }
+            }
+            if (existing != null) return@start START_NOT_STICKY
+
+            val lease = Phase3RunFence.tryAcquire(applicationContext)
+            if (lease == null) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+                return@start START_NOT_STICKY
+            }
+            val token = RunToken(lease, startId)
+            synchronized(runLock) { activeRun = token }
+
+            scope.launch {
+                synchronized(runLock) {
+                    if (activeRun === token) token.jobStarted = true
+                }
+                var outcome: RunOutcome? = null
+                try {
+                    val shouldRun = Phase3RunFence.publishIfCurrent(token.lease) {
+                        synchronized(runLock) {
+                            if (activeRun !== token || token.timedOut) {
+                                false
+                            } else {
+                                token.started = true
+                                graph.phase3.set(
+                                    Phase3TestState(
+                                        status = Phase3Status.RUNNING,
+                                        message = "libntcore.so is loading the bundled ARM64 Windows console test.",
+                                    ),
+                                )
+                                true
+                            }
+                        }
+                    } == true
+                    if (shouldRun) outcome = executeRun(token)
+                } catch (error: Exception) {
+                    outcome = RunOutcome(
                         Phase3TestState(
-                            status = Phase3Status.RUNNING,
-                            message = "libntcore.so is loading the bundled ARM64 Windows console test.",
+                            status = Phase3Status.FAILED,
+                            message = "Could not start the Phase 3 test: ${error.message ?: error.javaClass.simpleName}",
                         ),
                     )
+                } finally {
+                    finishRun(token, outcome)
                 }
             }
+            START_NOT_STICKY
         }
-        if (token == null) return START_NOT_STICKY
 
-        scope.launch {
-            val resultState = executeRun()
-            finishRun(token, resultState)
-        }
-        return START_NOT_STICKY
-    }
-
-    private fun executeRun(): Phase3TestState = try {
+    private fun executeRun(token: RunToken): RunOutcome = try {
         val generation = graph.states.snapshot().activeGeneration
             ?: error("No active Windows generation is prepared.")
-        val result = runner.run(graph.storage.generation(generation))
-        persistResult(result)
-        when {
+        val result = token.lease.runner.run(
+            graph.storage.generation(generation),
+            token.lease.id,
+        )
+        val state = when {
             result.timedOut -> Phase3TestState(
                 status = Phase3Status.TIMED_OUT,
                 message = "The native test exceeded 120 seconds.",
@@ -108,29 +144,86 @@ class Phase3TestService : Service() {
                 durationMillis = result.durationMillis,
             )
         }
-    } catch (error: Throwable) {
-        Phase3TestState(
-            status = Phase3Status.FAILED,
-            message = error.message ?: error.javaClass.simpleName,
+        RunOutcome(state, result)
+    } catch (error: Exception) {
+        RunOutcome(
+            Phase3TestState(
+                status = Phase3Status.FAILED,
+                message = error.message ?: error.javaClass.simpleName,
+            ),
         )
     }
 
-    private fun finishRun(token: RunToken, computed: Phase3TestState) {
-        synchronized(runLock) {
-            if (activeRun !== token) return
-            val final = if (token.timedOut) {
-                Phase3TestState(
-                    status = Phase3Status.TIMED_OUT,
-                    message = "Android ended the short Phase 3 test service.",
-                )
+    private fun finishRun(token: RunToken, outcome: RunOutcome?) = synchronized(startLock) {
+        try {
+            if (!token.lease.runner.isQuiescent()) {
+                try {
+                    Phase3RunFence.updateWhileOwned(token.lease) {
+                        val failed = Phase3TestState(
+                            status = Phase3Status.FAILED,
+                            message = "The native process tree did not terminate; additional runs are fenced while cleanup retries.",
+                        )
+                        graph.phase3.set(failed)
+                        runCatching { notifyFinal(failed) }
+                    }
+                } finally {
+                    Phase3RunFence.deferReleaseUntilQuiescent(token.lease) { termination ->
+                        val final = if (termination == Phase3RunFence.Termination.TIMEOUT) {
+                            Phase3TestState(
+                                status = Phase3Status.TIMED_OUT,
+                                message = "The native process tree stopped after the short-service timeout.",
+                            )
+                        } else {
+                            Phase3TestState(
+                                status = Phase3Status.FAILED,
+                                message = "The native process tree was forced to stop after delayed cleanup.",
+                            )
+                        }
+                        graph.phase3.set(final)
+                        runCatching { notifyFinal(final) }
+                    }
+                }
             } else {
-                computed
+                Phase3RunFence.complete(token.lease) { publishable, termination ->
+                    val final = when {
+                        termination == Phase3RunFence.Termination.TIMEOUT -> Phase3TestState(
+                            status = Phase3Status.TIMED_OUT,
+                            message = "Android ended the short Phase 3 test service.",
+                        )
+                        termination == Phase3RunFence.Termination.INTERRUPTED -> Phase3TestState(
+                            status = Phase3Status.FAILED,
+                            message = "The Phase 3 service ended before the native test completed.",
+                        )
+                        publishable && outcome != null -> try {
+                            outcome.result?.let(::persistResult)
+                            outcome.state
+                        } catch (error: Exception) {
+                            Phase3TestState(
+                                status = Phase3Status.FAILED,
+                                message = "Could not persist the Phase 3 result: ${error.message ?: error.javaClass.simpleName}",
+                            )
+                        }
+                        else -> null
+                    }
+                    if (final != null) {
+                        graph.phase3.set(final)
+                        runCatching { notifyFinal(final) }
+                    }
+                }
             }
-            graph.phase3.set(final)
-            notifyFinal(final)
-            activeRun = null
-            stopForeground(STOP_FOREGROUND_DETACH)
-            stopSelfResult(token.latestStartId)
+        } finally {
+            val startId = synchronized(runLock) {
+                if (activeRun === token) {
+                    activeRun = null
+                    token.latestStartId
+                } else {
+                    null
+                }
+            }
+            if (startId != null) {
+                stopForeground(STOP_FOREGROUND_DETACH)
+                stopSelfResult(startId)
+            }
         }
     }
 
@@ -143,28 +236,101 @@ class Phase3TestService : Service() {
     }
 
     private fun handleTimeout(startId: Int) {
+        var releaseWithoutWorker = false
         val token = synchronized(runLock) {
             val current = activeRun ?: return
             current.latestStartId = maxOf(current.latestStartId, startId)
-            if (!current.timedOut) {
-                current.timedOut = true
-                graph.phase3.set(
-                    Phase3TestState(
-                        status = Phase3Status.STOPPING,
-                        message = "Android ended the short-service allowance; waiting for the native child to stop.",
-                    ),
-                )
+            current.timedOut = true
+            if (!current.jobStarted) {
+                activeRun = null
+                releaseWithoutWorker = true
             }
             current
         }
-        runner.cancel()
-        notifyFinal(graph.phase3.state.value)
+        val timeoutAccepted = Phase3RunFence.invalidate(
+            token.lease,
+            Phase3RunFence.Termination.TIMEOUT,
+        )
+        if (!timeoutAccepted) {
+            stopForeground(STOP_FOREGROUND_DETACH)
+            stopSelfResult(token.latestStartId)
+            return
+        }
+        val stopping = if (token.started) {
+            Phase3TestState(
+                status = Phase3Status.STOPPING,
+                message = "Android ended the short-service allowance; waiting for the native child to stop.",
+            )
+        } else {
+            Phase3TestState(
+                status = Phase3Status.TIMED_OUT,
+                message = "Android ended the short-service allowance before the native child started.",
+            )
+        }
+        if (releaseWithoutWorker) {
+            Thread({
+                Phase3RunFence.complete(token.lease) { _, _ ->
+                    graph.phase3.set(stopping)
+                    runCatching { notifyFinal(stopping) }
+                }
+            }, "DeskBoxNT-phase3-timeout").apply {
+                isDaemon = true
+                start()
+            }
+        } else {
+            scope.launch {
+                Phase3RunFence.updateWhileOwned(token.lease) {
+                    graph.phase3.set(stopping)
+                    runCatching { notifyFinal(stopping) }
+                }
+            }
+        }
         stopForeground(STOP_FOREGROUND_DETACH)
         stopSelfResult(token.latestStartId)
     }
 
     override fun onDestroy() {
-        runner.cancel()
+        var releaseWithoutWorker = false
+        val token = synchronized(runLock) {
+            activeRun?.also {
+                if (!it.jobStarted) {
+                    activeRun = null
+                    releaseWithoutWorker = true
+                }
+            }
+        }
+        if (token != null) {
+            Phase3RunFence.invalidate(
+                token.lease,
+                if (token.timedOut) {
+                    Phase3RunFence.Termination.TIMEOUT
+                } else {
+                    Phase3RunFence.Termination.INTERRUPTED
+                },
+            )
+            if (releaseWithoutWorker) {
+                Thread({
+                    Phase3RunFence.complete(token.lease) { _, termination ->
+                        val final = if (termination == Phase3RunFence.Termination.TIMEOUT) {
+                            Phase3TestState(
+                                status = Phase3Status.TIMED_OUT,
+                                message = "Android ended the short Phase 3 test service before launch.",
+                            )
+                        } else {
+                            Phase3TestState(
+                                status = Phase3Status.FAILED,
+                                message = "The Phase 3 service ended before the native test started.",
+                            )
+                        }
+                        graph.phase3.set(final)
+                        runCatching { notifyFinal(final) }
+                    }
+                }, "DeskBoxNT-phase3-state").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+        }
         scope.cancel()
         super.onDestroy()
     }
@@ -228,9 +394,15 @@ class Phase3TestService : Service() {
             put("output", result.output)
             put("hostStderr", result.hostStderrFile)
         }
-        FileOutputStream(file).use { output ->
-            output.write(json.toString(2).toByteArray(Charsets.UTF_8))
-            output.fd.sync()
+        val atomic = AtomicFile(file)
+        val stream = atomic.startWrite()
+        try {
+            stream.write(json.toString(2).toByteArray(Charsets.UTF_8))
+            stream.flush()
+            atomic.finishWrite(stream)
+        } catch (error: Exception) {
+            atomic.failWrite(stream)
+            throw error
         }
     }
 

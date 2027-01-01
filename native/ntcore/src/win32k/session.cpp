@@ -473,7 +473,10 @@ void session_init(int w, int h, const std::string& socket, const std::vector<std
     display_init(w, h);
     // The Android UI must stay responsive while the whole Windows process
     // group sleeps. Do this before the zygote or any of its helpers fork.
-    if (!socket.empty() && std::getenv("POCKETNT_PRIVATE_GROUP")) setpgid(0, 0);
+    if (!socket.empty() && std::getenv("POCKETNT_PRIVATE_GROUP") &&
+        std::getenv("DESKBOXNT_CONTAINED_PROCESS_GROUP") == nullptr) {
+        setpgid(0, 0);
+    }
     zygote_start();
 
     // The write end stays open in every process of the session; the host reads end of file
@@ -490,7 +493,7 @@ void session_init(int w, int h, const std::string& socket, const std::vector<std
             keep_as(pfd[1], kLivenessFd);
             return;
         }
-        setsid();
+        if (std::getenv("DESKBOXNT_CONTAINED_PROCESS_GROUP") == nullptr) setsid();
         int null = ::open("/dev/null", O_RDWR);
         for (int k = 0; k < 3; ++k) dup2(null, k);
         ::close(pfd[1]);
