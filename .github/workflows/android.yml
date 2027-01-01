@@ -27,7 +27,7 @@ jobs:
 
       - name: Install pinned Android packages
         run: >-
-          sdkmanager
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           'platforms;android-35'
           'build-tools;35.0.0'
           'ndk;28.0.13004108'
