@@ -58,7 +58,7 @@ toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
 objcopy="$toolchain/bin/llvm-objcopy"
 readelf="$toolchain/bin/llvm-readelf"
 
-mkdir -p "$build_dir" "$package_dir"
+mkdir -p "$repo_root/build" "$build_dir" "$package_dir"
 if [[ "${DESKBOXNT_KEEP_SYMBOLS:-0}" == "1" ]]; then
   mkdir -p "$symbol_dir"
 fi
