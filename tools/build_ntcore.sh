@@ -34,6 +34,11 @@ ninja_bin="$sdk/cmake/3.22.1/bin/ninja"
 "$cmake_bin" --version | head -1 | grep -Eq 'version 3\.22\.1($|-)'
 
 build_dir="$repo_root/build/ntcore-android"
+build_jobs="${DESKBOXNT_BUILD_JOBS:-$(nproc)}"
+if [[ "${CI:-false}" == "true" && -d /dev/shm && -w /dev/shm ]]; then
+  build_dir="/dev/shm/deskboxnt-ntcore-${GITHUB_RUN_ID:-$$}"
+  build_jobs="${DESKBOXNT_BUILD_JOBS:-2}"
+fi
 symbol_dir="$repo_root/build/symbols"
 package_dir="$repo_root/app/src/main/jniLibs/arm64-v8a"
 toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
@@ -50,7 +55,7 @@ fi
   -DANDROID_ABI=arm64-v8a \
   -DANDROID_PLATFORM=android-31 \
   -DCMAKE_BUILD_TYPE=Release >/dev/null
-"$cmake_bin" --build "$build_dir" --target ntcore
+"$cmake_bin" --build "$build_dir" --target ntcore --parallel "$build_jobs"
 
 # Hosted runners can exhaust their small writable disk while strip creates its output.
 # The linked executable is complete, so discard only generated objects before packaging.
