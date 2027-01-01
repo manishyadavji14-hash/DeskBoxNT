@@ -35,9 +35,22 @@ ninja_bin="$sdk/cmake/3.22.1/bin/ninja"
 
 build_dir="$repo_root/build/ntcore-android"
 build_jobs="${DESKBOXNT_BUILD_JOBS:-$(nproc)}"
-if [[ "${CI:-false}" == "true" && -d /dev/shm && -w /dev/shm ]]; then
-  build_dir="/dev/shm/deskboxnt-ntcore-${GITHUB_RUN_ID:-$$}"
+if [[ "${CI:-false}" == "true" ]]; then
+  best_root=""
+  best_free=0
+  for candidate in /dev/shm /mnt "${RUNNER_TEMP:-}" "$repo_root/build"; do
+    [[ -n "$candidate" && -d "$candidate" && -w "$candidate" ]] || continue
+    available="$(df -PB1 "$candidate" | awk 'NR == 2 { print $4 }')"
+    if [[ "$available" =~ ^[0-9]+$ ]] && (( available > best_free )); then
+      best_root="$candidate"
+      best_free="$available"
+    fi
+  done
+  if [[ -n "$best_root" ]]; then
+    build_dir="$best_root/deskboxnt-ntcore-${GITHUB_RUN_ID:-$$}"
+  fi
   build_jobs="${DESKBOXNT_BUILD_JOBS:-2}"
+  echo "NT core build storage: $build_dir ($best_free bytes free)"
 fi
 symbol_dir="$repo_root/build/symbols"
 package_dir="$repo_root/app/src/main/jniLibs/arm64-v8a"
