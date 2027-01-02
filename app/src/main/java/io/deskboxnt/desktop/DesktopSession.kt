@@ -223,6 +223,10 @@ class DesktopSession(
             viewer?.onFrame()
         }
 
+        override fun onTouchKind(drags: Boolean, x: Int, y: Int) {
+            viewer?.onTouchKind(drags, x, y)
+        }
+
         override fun onShellReady() {
             synchronized(lock) {
                 if (isCurrent(token)) set(token, DesktopStatus.RUNNING, "Windows is running.", shellReady = true)
@@ -270,5 +274,6 @@ class DesktopSession(
 /** What shows the desktop: the activity, while it is there. */
 interface DesktopSessionViewer {
     fun onFrame()
+    fun onTouchKind(drags: Boolean, x: Int, y: Int) {}
     fun onHandOver(verb: String, what: String) {}
 }

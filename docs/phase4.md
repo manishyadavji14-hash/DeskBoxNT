@@ -30,12 +30,18 @@ Each step is idempotent, so a phone that already finished Phase 2 is migrated in
 
 ## Input
 
+Touch follows PocketNT's model. When a finger goes down, the session host hit-tests the point and answers whether a moving
+finger should scroll the content there or take hold of it (`g` lines from `host.cpp`).
+
 | Android | Windows |
 | --- | --- |
-| Tap | Left click |
+| Tap | Left click (a quick second tap at the same place is a double click) |
+| Swipe | Scrolls the content under the finger, and keeps going after a flick |
+| Swipe on a title bar, slider, scroll bar, tab strip or desktop icon | Drags it |
 | Touch and hold | Right click |
-| Drag one finger | Left-button drag |
-| Two-finger vertical drag | Mouse wheel |
+| Touch, hold, then move | Always drags (select text, move files) |
+| Two-finger swipe | Scrolls |
+| Two-finger tap | Right click |
 | Mouse, touchpad | Pointer, buttons, wheel |
 | Hardware keyboard | Virtual keys (PocketNT's mapping) |
 | On-screen keyboard | Unicode text; Backspace and Delete as keys |

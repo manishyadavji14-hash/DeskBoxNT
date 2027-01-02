@@ -24,8 +24,8 @@ android {
         applicationId = "io.deskboxnt"
         minSdk = 31
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.5.0-desktop-alpha1"
+        versionCode = 7
+        versionName = "0.5.1-desktop-alpha2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {

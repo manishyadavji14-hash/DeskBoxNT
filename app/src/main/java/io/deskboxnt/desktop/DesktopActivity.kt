@@ -129,6 +129,7 @@ class DesktopActivity : ComponentActivity(), DesktopSessionViewer {
         )
         desktop.desktopWidth = configuration.width
         desktop.desktopHeight = configuration.height
+        desktop.desktopDpi = configuration.dpi
         if (session.isActive()) session.resize(configuration) else session.start(configuration)
         desktop.link = session.link
         desktop.requestFocus()
@@ -155,6 +156,10 @@ class DesktopActivity : ComponentActivity(), DesktopSessionViewer {
             }
             desktop.onFrame()
         }
+    }
+
+    override fun onTouchKind(drags: Boolean, x: Int, y: Int) {
+        desktop.post { desktop.setTouchKind(drags, x, y) }
     }
 
     override fun onHandOver(verb: String, what: String) {

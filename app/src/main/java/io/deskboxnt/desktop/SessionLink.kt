@@ -38,6 +38,8 @@ class SessionLink(
     interface Listener {
         fun onFrame(frame: Bitmap) {}
         fun onCursor(x: Int, y: Int, buttons: Int) {}
+        /** What a finger that moves does at x, y: drag what is there (title bar, slider), or scroll. */
+        fun onTouchKind(drags: Boolean, x: Int, y: Int) {}
         fun onShellReady() {}
         fun onClipboard(text: String) {}
         fun onHandOver(verb: String, what: String) {}
@@ -205,6 +207,7 @@ class SessionLink(
             when (line[0]) {
                 'd' -> numbers(line).let { if (it.size >= 4) copy(it[0], it[1], it[2], it[3]) }
                 'c' -> numbers(line).let { if (it.size >= 3) listener.onCursor(it[0], it[1], it[2]) }
+                'g' -> numbers(line).let { if (it.size >= 3) listener.onTouchKind(it[0] == 2, it[1], it[2]) }
                 'h' -> listener.onShellReady()
                 'p' -> listener.onClipboard(unescape(line.substring(2)))
                 's' -> {
