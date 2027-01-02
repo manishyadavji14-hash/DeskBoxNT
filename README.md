@@ -2,20 +2,21 @@
 
 DeskBoxNT is a rootless Android project that provisions genuine Windows 11 ARM64 files and runs Windows user-space code through a user-mode NT kernel. Android's Linux kernel remains the host kernel. The project does not use KVM, QEMU full-system emulation, root access or a fake Windows desktop.
 
-## Current milestone: Phase 3 alpha
+## Current milestone: Phase 4 desktop preview
 
-Phase 3 adds a real native execution path to the Phase 2 provisioner:
+The Windows desktop runs on the phone: `libntcore.so` is the session host, `pntshell.exe` the desktop, Start menu and taskbar, and
+the programs are the generation's own (details in `docs/phase4.md`).
 
-- `libntcore.so`, a statically linked Android ARM64 user-mode NT kernel derived from PocketNT.
-- PE32+ ARM64 loading through genuine Windows `ntdll.dll` and Microsoft loader initialization.
-- Dynamic NT syscall binding from the installed Windows build.
-- Seccomp/SIGSYS interception of Windows ARM64 `svc` calls.
-- Windows virtual memory, objects, synchronization, files, registry and process support from the open-source NT core.
-- A real PE32+ ARM64 Windows console executable built with Zig's Windows GNU toolchain.
-- A user-initiated Android short foreground service that launches only the smoke test bundled in the signed APK.
-- Verification that Windows reports ARM64 hardware and physical memory before printing `DESKBOXNT_PHASE3_ARM64_OK`.
+- **Menu:** the taskbar's ≡ button, or Android's Back, opens a card with Keyboard, PC keys, Mouse, Display,
+  Screenshot, Keep the screen on, Get programs, Help and Sleep, and *More* with Graphics, Sound, Log, Restart, Shut down and About.
+- **GPU:** Direct3D, Vulkan and OpenGL are drawn by the phone's GPU through `libpntgpu.so`/`libpntvk.so`, once a probe has found
+  the driver good enough; the desktop then uses every pixel of the screen. Otherwise WARP draws on the CPU.
+- **Sound:** `libpntsound.so` plays and records with AAudio; Windows programs see "Speakers (Android)".
+- **x64 and x86 programs:** Windows' own translator runs x64 programs; WoW64 runs 32-bit ones when the generation has `SysWOW64`.
+  The drivers are built for ARM64, x64 and x86. *Get programs* copies an installer from the phone to `D:\Downloads` and opens it.
+- **Touch** scrolls or drags as the host's hit test says; *Mouse* turns the screen into a trackpad.
 
-The application still does **not** display a Windows desktop. The Phase 3 button executes one bundled console test against the user-provisioned Windows root. Arbitrary program launch, Prism, WoW64 and the graphical desktop remain disabled until Phase 4 integration and security review.
+Phase 3's console test (`DESKBOXNT_PHASE3_ARM64_OK`) stays in the app.
 
 ## Phase 2 provisioning retained
 
@@ -100,7 +101,7 @@ The APK builds a minimal `libwimextract.so` from wimlib 1.14.5. Capture, modific
 
 - DeskBoxNT does not redistribute Windows, Prism, WoW64, product keys or Microsoft DLLs.
 - The Phase 3 launcher accepts only the test executable embedded in the signed APK.
-- Arbitrary file paths and arbitrary Windows programs are not exposed in this milestone.
+- The Phase 4 desktop runs any Windows program the user starts; those programs can use all of DeskBoxNT's app-private data (see `SECURITY.md`).
 - Users must hold an appropriate Windows license.
 - No activation, DRM or anti-cheat bypass is included.
 - The Windows process has DeskBoxNT's Android permissions. Windows ACLs cannot create a stronger host boundary than the Android UID.
@@ -112,7 +113,9 @@ DeskBoxNT and the derived NT core are GPLv3. wimlib retains its own licensing te
 
 - **Phase 2:** verified Windows-image provisioning, complete.
 - **Phase 3:** user-mode NT engine and real ARM64 Windows console test, implemented as an alpha.
-- **Phase 4:** Android SurfaceView session, input, win32k desktop composition, Vulkan/WDDM broker, Prism and WoW64 hooks.
+- **Phase 4:** desktop session, input, menu, GPU (Vulkan) drivers, sound, x64 and x86 programs: preview. A release waits for the
+  basics on the phone: Start, File Explorer into a folder, Notepad typing and saving, Command Prompt, PowerShell, Task Manager,
+  Registry Editor, Control Panel and Character Map.
 
 ## Independence
 

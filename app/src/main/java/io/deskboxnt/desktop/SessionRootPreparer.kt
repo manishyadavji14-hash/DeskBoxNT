@@ -172,15 +172,22 @@ class SessionRootPreparer(private val context: Context) {
         return best
     }
 
+    /**
+     * The app's own Windows programs go where PocketNT's Kernel.updatePrograms puts them: the ARM64 and x64 ("64") builds in
+     * System32, where the NT core gives an x64 program the one with 64 in its name, and the x86 builds under the plain names in
+     * SysWOW64, where 32-bit programs look. A Windows without SysWOW64 gets no 32-bit ones.
+     */
     private fun installGuests(root: File): List<String> {
-        val system32 = caseFindPath(root, "Windows/System32") ?: return emptyList()
+        val windows = caseFind(root, "Windows") ?: return emptyList()
         val installed = mutableListOf<String>()
-        for (name in GUESTS) {
-            val bytes = context.assets.open("session/$name").use(InputStream::readBytes)
-            val target = caseFind(system32, name) ?: File(system32, name)
+        for ((asset, place) in GUESTS) {
+            val (folder, name) = place.split('/', limit = 2)
+            val directory = caseFind(windows, folder)?.takeIf(File::isDirectory) ?: continue
+            val bytes = context.assets.open("session/$asset").use(InputStream::readBytes)
+            val target = caseFind(directory, name) ?: File(directory, name)
             if (target.isFile && target.length() == bytes.size.toLong() && sha256(target) == sha256(bytes)) continue
             copyAtomically(bytes.inputStream(), target)
-            installed += name
+            installed += place
         }
         return installed
     }
@@ -266,7 +273,20 @@ class SessionRootPreparer(private val context: Context) {
         private const val MARKER_SCHEMA = 1
         private const val LINKS_SCHEMA = 1
         private const val BUFFER_BYTES = 1 shl 16
-        val GUESTS = listOf("pntshell.exe", "pntui.dll")
+        private val DRIVERS = listOf("pntd3d", "pntaudio", "pntvideo", "pntsxs", "pntui", "pntgl", "pntvk")
+
+        /** Each asset of assets/session, and where in Windows it goes. */
+        val GUESTS: List<Pair<String, String>> = buildList {
+            add("pntshell.exe" to "System32/pntshell.exe")
+            for (driver in DRIVERS) {
+                add("$driver.dll" to "System32/$driver.dll")
+                add("${driver}64.dll" to "System32/${driver}64.dll")
+            }
+            add("pntvk.json" to "System32/pntvk.json")
+            add("pntshell.exe" to "SysWOW64/pntshell.exe")
+            for (driver in DRIVERS) add("${driver}32.dll" to "SysWOW64/$driver.dll")
+            add("pntvk.json" to "SysWOW64/pntvk.json")
+        }
 
         // pntsetup's list of folders a new root has (setup/main.cpp).
         private val EMPTY_DIRECTORIES = listOf(

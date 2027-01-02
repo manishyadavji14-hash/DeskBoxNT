@@ -24,8 +24,8 @@ android {
         applicationId = "io.deskboxnt"
         minSdk = 31
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.5.1-desktop-alpha2"
+        versionCode = 8
+        versionName = "0.5.2-desktop-alpha3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
@@ -80,7 +80,14 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
-            keepDebugSymbols += "**/libntcore.so"
+            // The NT core and the host drivers are packaged exactly as pinned: the build scripts strip their debug information.
+            keepDebugSymbols += setOf(
+                "**/libntcore.so",
+                "**/libpntgpu.so",
+                "**/libpntvk.so",
+                "**/libpntvideo.so",
+                "**/libpntsound.so",
+            )
         }
         resources {
             excludes += setOf(
@@ -132,14 +139,18 @@ val verifyPhase3Payloads = tasks.register("verifyPhase3Payloads") {
         check(guest.isFile) { "Run tools/build_phase3_guest.sh before Gradle" }
         check(ntcore.sha256() == expectedNtcore) { "Generated libntcore.so does not match its pinned hash" }
         check(guest.sha256() == expectedGuest) { "Generated phase3-arm64.exe does not match its pinned hash" }
-        rootProject.file("native/guest/EXPECTED-SESSION-ARM64.sha256").readLines()
-            .filter(String::isNotBlank)
-            .forEach { line ->
-                val (hash, name) = line.trim().split(Regex("\\s+"), limit = 2)
-                val file = rootProject.file("app/src/main/assets/session/$name")
-                check(file.isFile) { "Run tools/build_session_guests.sh before Gradle" }
-                check(file.sha256() == hash) { "Generated $name does not match its pinned hash" }
-            }
+        fun verifyPinned(pins: String, directory: String, script: String) {
+            rootProject.file(pins).readLines()
+                .filter(String::isNotBlank)
+                .forEach { line ->
+                    val (hash, name) = line.trim().split(Regex("\\s+"), limit = 2)
+                    val file = rootProject.file("$directory/$name")
+                    check(file.isFile) { "Run $script before Gradle" }
+                    check(file.sha256() == hash) { "Generated $name does not match its pinned hash" }
+                }
+        }
+        verifyPinned("native/ntcore/EXPECTED-HOST-ARM64.sha256", "app/src/main/jniLibs/arm64-v8a", "tools/build_ntcore.sh")
+        verifyPinned("native/guest/EXPECTED-SESSION.sha256", "app/src/main/assets/session", "tools/build_session_guests.sh")
     }
 }
 

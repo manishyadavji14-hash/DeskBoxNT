@@ -1,54 +1,41 @@
 package io.deskboxnt.desktop
 
+/** The desktop Windows draws: its pixels, how large it shows things, and how often the screen can show a new picture. */
 data class DesktopDisplayConfiguration(
     val width: Int,
     val height: Int,
     val dpi: Int,
-    val refreshMilliHertz: Int,
-    val generation: Int,
-    val orientationDegrees: Int,
+    val refreshHertz: Int,
 ) {
-    fun validated(): DesktopDisplayConfiguration {
-        require(width in MIN_WIDTH..MAX_WIDTH && width % PIXEL_ALIGNMENT == 0) {
-            "Desktop width is outside the supported aligned range"
-        }
-        require(height in MIN_HEIGHT..MAX_HEIGHT && height % PIXEL_ALIGNMENT == 0) {
-            "Desktop height is outside the supported aligned range"
-        }
+    init {
+        require(width in MIN_WIDTH..MAX_SIDE) { "Desktop width $width is outside the supported range" }
+        require(height in MIN_HEIGHT..MAX_SIDE) { "Desktop height $height is outside the supported range" }
         require(width.toLong() * height <= MAX_PIXELS) { "Desktop pixel count is too large" }
         require(dpi in MIN_DPI..MAX_DPI) { "Desktop DPI is outside the supported range" }
-        require(refreshMilliHertz in MIN_REFRESH_MILLIHERTZ..MAX_REFRESH_MILLIHERTZ) {
-            "Desktop refresh rate is outside the supported range"
-        }
-        require(generation > 0) { "Display generation must be positive" }
-        require(orientationDegrees in ORIENTATIONS) { "Display orientation is unsupported" }
-        return this
+        require(refreshHertz in MIN_REFRESH_HERTZ..MAX_REFRESH_HERTZ) { "Desktop refresh rate is outside the supported range" }
     }
 
     companion object {
-        const val PIXEL_ALIGNMENT = 8
-        const val MIN_WIDTH = 640
-        const val MIN_HEIGHT = 400
-        const val MAX_WIDTH = 4096
-        const val MAX_HEIGHT = 4096
+        const val MIN_WIDTH = 320
+        const val MIN_HEIGHT = 240
+        const val MAX_SIDE = 4096
         const val MAX_PIXELS = 4096L * 2160L
         const val MIN_DPI = 96
         const val MAX_DPI = 480
-        const val MIN_REFRESH_MILLIHERTZ = 30_000
-        const val MAX_REFRESH_MILLIHERTZ = 165_000
-        private val ORIENTATIONS = setOf(0, 90, 180, 270)
+        const val MIN_REFRESH_HERTZ = 30
+        const val MAX_REFRESH_HERTZ = 165
     }
 }
 
-data class SurfaceMetrics(
-    val width: Int,
-    val height: Int,
-    val densityDpi: Int,
-    val refreshRateHertz: Float,
-    val rotationDegrees: Int,
-)
-
-data class RenderPreferences(
-    val renderScale: Float = 1.0f,
-    val logicalDpiScale: Float = 1.0f,
-)
+/** What the user chose under Display. */
+data class DisplayChoices(
+    /** 100 for every pixel of the screen, or fewer: 75 or 50, which draws faster and looks softer. */
+    val resolutionPercent: Int = 100,
+    /** 0 chooses the size of text and icons by itself; otherwise Windows' scale, 100 to 350 percent. */
+    val textPercent: Int = 0,
+) {
+    companion object {
+        val RESOLUTIONS = listOf(100, 75, 50)
+        val TEXT_SIZES = listOf(0, 100, 125, 150, 175, 200, 250, 300)
+    }
+}

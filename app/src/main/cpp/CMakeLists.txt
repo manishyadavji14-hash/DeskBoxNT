@@ -99,3 +99,19 @@ target_link_options(wimextract PRIVATE
 )
 
 target_link_libraries(wimextract PRIVATE log android)
+
+# The GPU's pictures without a copy (desktop/DirectFrame.kt).
+add_library(deskboxframe SHARED direct_frame.cpp)
+set_target_properties(deskboxframe PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED YES
+    CXX_EXTENSIONS NO
+    POSITION_INDEPENDENT_CODE YES
+)
+target_compile_options(deskboxframe PRIVATE -Wall -Wextra -fno-rtti -fno-exceptions)
+target_link_options(deskboxframe PRIVATE
+    -Wl,--no-undefined
+    -Wl,-z,max-page-size=16384
+    -Wl,-z,common-page-size=16384
+)
+target_link_libraries(deskboxframe PRIVATE android nativewindow)

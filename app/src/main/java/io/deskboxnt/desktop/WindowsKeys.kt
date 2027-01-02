@@ -20,6 +20,21 @@ object WindowsKeys {
     )
     private val MARK_KEYS = intArrayOf(0xBC, 0xBE, 0xBF, 0xBA, 0xDE, 0xDB, 0xDD, 0xDC, 0xBD, 0xBB, 0xC0)
 
+    private const val PLAIN = ",./;'[]\\-=`"
+
+    /** The key that types this character without Shift on a US keyboard, 0 if none does: for Ctrl+C and the like. */
+    fun virtualKeyOf(c: Char): Int {
+        val upper = c.uppercaseChar()
+        return when {
+            upper in 'A'..'Z' -> upper.code
+            c in '0'..'9' -> c.code
+            c == ' ' -> 0x20
+            c == '\n' -> VK_RETURN
+            PLAIN.indexOf(c) >= 0 -> MARK_KEYS[PLAIN.indexOf(c)]
+            else -> 0
+        }
+    }
+
     /** Windows' code of a key, 0 if it has none. */
     fun virtualKey(keyCode: Int): Int {
         if (keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z) return 'A'.code + keyCode - KeyEvent.KEYCODE_A

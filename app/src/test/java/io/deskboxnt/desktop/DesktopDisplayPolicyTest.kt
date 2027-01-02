@@ -6,46 +6,61 @@ import org.junit.Test
 
 class DesktopDisplayPolicyTest {
     @Test
-    fun resolvesPhoneSurfaceWithAlignmentAndDeviceRefresh() {
-        val result = DesktopDisplayPolicy.resolve(
-            metrics = SurfaceMetrics(3168, 1440, 480, 144f, 90),
-            preferences = RenderPreferences(renderScale = 0.75f, logicalDpiScale = 0.9f),
-            generation = 7,
-        )
-        assertEquals(0, result.width % DesktopDisplayConfiguration.PIXEL_ALIGNMENT)
-        assertEquals(0, result.height % DesktopDisplayConfiguration.PIXEL_ALIGNMENT)
-        assertEquals(432, result.dpi)
-        assertEquals(144_000, result.refreshMilliHertz)
-        assertEquals(90, result.orientationDegrees)
-        assertEquals(7, result.generation)
-        assertTrue(result.width.toLong() * result.height <= DesktopDisplayConfiguration.MAX_PIXELS)
+    fun gpuGivesEveryScreenPixelAtAWindowsScaleStep() {
+        // A 1440p phone at Android density 3.5: 250 % in Windows, one Windows pixel per screen pixel.
+        val result = DesktopDisplayPolicy.resolve(3168, 1440, 3.5f, gpu = true, refreshHertz = 144)
+        assertEquals(3168, result.width)
+        assertEquals(1440, result.height)
+        assertEquals(240, result.dpi)
+        assertEquals(144, result.refreshHertz)
     }
 
     @Test
-    fun clampsExtremeMetricsAndPreferences() {
-        val result = DesktopDisplayPolicy.resolve(
-            metrics = SurfaceMetrics(9000, 5000, 900, 240f, -90),
-            preferences = RenderPreferences(renderScale = 4f, logicalDpiScale = 2f),
-            generation = 1,
-        )
-        assertTrue(result.width <= DesktopDisplayConfiguration.MAX_WIDTH)
-        assertTrue(result.height <= DesktopDisplayConfiguration.MAX_HEIGHT)
-        assertTrue(result.width.toLong() * result.height <= DesktopDisplayConfiguration.MAX_PIXELS)
-        assertEquals(DesktopDisplayConfiguration.MAX_DPI, result.dpi)
-        assertEquals(DesktopDisplayConfiguration.MAX_REFRESH_MILLIHERTZ, result.refreshMilliHertz)
-        assertEquals(270, result.orientationDegrees)
+    fun cpuDrawsFewerLargerPixelsAt96Dpi() {
+        val result = DesktopDisplayPolicy.resolve(3168, 1440, 3.5f, gpu = false)
+        assertEquals(96, result.dpi)
+        assertEquals(1267, result.width)  // 3168 / 2.5
+        assertEquals(576, result.height)
     }
 
     @Test
-    fun raisesSmallSurfaceToMinimumGuestDesktop() {
-        val result = DesktopDisplayPolicy.resolve(
-            metrics = SurfaceMetrics(320, 240, 72, 20f, 0),
-            preferences = RenderPreferences(renderScale = 0.1f, logicalDpiScale = 0.2f),
-            generation = 2,
-        )
-        assertEquals(DesktopDisplayConfiguration.MIN_WIDTH, result.width)
-        assertEquals(DesktopDisplayConfiguration.MIN_HEIGHT, result.height)
-        assertEquals(DesktopDisplayConfiguration.MIN_DPI, result.dpi)
-        assertEquals(DesktopDisplayConfiguration.MIN_REFRESH_MILLIHERTZ, result.refreshMilliHertz)
+    fun fewerPixelsKeepTheSameSizeOfThings() {
+        val result = DesktopDisplayPolicy.resolve(3168, 1440, 3.5f, gpu = true, choices = DisplayChoices(resolutionPercent = 50))
+        assertEquals(1584, result.width)
+        assertEquals(720, result.height)
+        assertEquals(120, result.dpi)
+    }
+
+    @Test
+    fun chosenTextSizeSetsTheDpi() {
+        val result = DesktopDisplayPolicy.resolve(2400, 1080, 2.75f, gpu = true, choices = DisplayChoices(textPercent = 150))
+        assertEquals(144, result.dpi)
+        assertEquals(2400, result.width)
+        assertEquals(1080, result.height)
+    }
+
+    @Test
+    fun uprightScreensWork() {
+        val result = DesktopDisplayPolicy.resolve(1440, 3168, 3.5f, gpu = false)
+        assertEquals(576, result.width)
+        assertEquals(1267, result.height)
+    }
+
+    @Test
+    fun clampsExtremeSurfaces() {
+        val huge = DesktopDisplayPolicy.resolve(9000, 5000, 1f, gpu = true, refreshHertz = 240)
+        assertTrue(huge.width <= DesktopDisplayConfiguration.MAX_SIDE)
+        assertTrue(huge.width.toLong() * huge.height <= DesktopDisplayConfiguration.MAX_PIXELS)
+        assertEquals(DesktopDisplayConfiguration.MAX_REFRESH_HERTZ, huge.refreshHertz)
+        val tiny = DesktopDisplayPolicy.resolve(200, 100, 4f, gpu = false, refreshHertz = 10)
+        assertEquals(DesktopDisplayConfiguration.MIN_WIDTH, tiny.width)
+        assertEquals(DesktopDisplayConfiguration.MIN_HEIGHT, tiny.height)
+        assertEquals(DesktopDisplayConfiguration.MIN_REFRESH_HERTZ, tiny.refreshHertz)
+    }
+
+    @Test
+    fun deskModeIsLikeAMonitor() {
+        assertEquals(96, DesktopDisplayPolicy.autoDpi(DesktopDisplayPolicy.scale(3.5f, desk = true), gpu = true))
+        assertEquals(480, DesktopDisplayPolicy.autoDpi(8f, gpu = true))
     }
 }

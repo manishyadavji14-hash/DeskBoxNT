@@ -27,7 +27,7 @@ Each Windows process receives its own PEB, TEBs, handle table and guest address-
 
 The NT core contains win32k and DXGK-side code, but Phase 3 does not package or start a Windows display driver or Android Vulkan broker. It forces `POCKETNT_GPU=0` for the console test.
 
-Phase 4 runs the NT core as the session host and shows its frames in a full-screen Android view (`phase4.md`). Until the GPU broker is packaged, it forces `POCKETNT_GPU=0` there too, and WARP draws Direct3D on the CPU. The future broker will connect the Windows user-mode display driver to a separately isolated Android Vulkan process through the validated shared rings in `native/driver/common/protocol.hpp`.
+Phase 4 runs the NT core as the session host and shows its frames in a full-screen Android view (`phase4.md`). When `libpntgpu.so --probe` passes, the Windows user-mode display driver (`pntd3d.dll`) talks to `libpntgpu.so`, a separate Android process with the phone's Vulkan driver, through the shared rings in `native/driver/common/protocol.hpp`; `libpntvk.so` does the same for programs that use Vulkan themselves. The NT core's zygote starts these helpers before any seccomp filter, as ordinary processes of the app's UID. Without a GPU that passes the probe, `POCKETNT_GPU=0` is set and WARP draws Direct3D on the CPU.
 
 ## Security boundary
 

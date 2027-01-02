@@ -40,8 +40,14 @@ class SessionLink(
         fun onCursor(x: Int, y: Int, buttons: Int) {}
         /** What a finger that moves does at x, y: drag what is there (title bar, slider), or scroll. */
         fun onTouchKind(drags: Boolean, x: Int, y: Int) {}
+        /** Where the caret is, and the window it is in, in Windows pixels; empty when there is none. */
+        fun onCaret(caret: Rect, window: Rect) {}
         fun onShellReady() {}
         fun onClipboard(text: String) {}
+        /** A program records sound: the microphone is needed. */
+        fun onRecording() {}
+        /** A program needs the screen to stay on, as for a video, or no more. */
+        fun onStayAwake(on: Boolean) {}
         fun onHandOver(verb: String, what: String) {}
         fun onEnded(restart: Boolean) {}
         fun onLost() {}
@@ -70,6 +76,14 @@ class SessionLink(
 
     @Volatile var frame: Bitmap? = null
         private set
+
+    // A GPU picture shown over the frame without a copy (DirectFrame): on the link's thread, read when drawing.
+    @Volatile private var directFd = -1
+    private var directSwap: DirectFrame.Swapchain? = null
+    @Volatile private var directFrame: Bitmap? = null
+    @Volatile private var directRect: Rect? = null
+    @Volatile private var directLeft = 0  // what its edges fill beside a maximized window
+    @Volatile private var directRight = 0
 
     init {
         Thread(::run, "deskboxnt-link").start()
@@ -102,6 +116,47 @@ class SessionLink(
     fun focus() = send("f")
     fun start(program: String) = send("r\t$program")
 
+    /** Draws the GPU's picture where it is on the desktop, of which one pixel is [sx] by [sy] large and begins at [x], [y]. */
+    fun drawDirect(canvas: Canvas, x: Float, y: Float, sx: Float, sy: Float, paint: Paint?) {
+        val picture = directFrame ?: return
+        val at = directRect ?: return
+        if (at.isEmpty) return
+        val left = x + at.left * sx
+        val top = y + at.top * sy
+        val right = x + at.right * sx
+        val bottom = y + at.bottom * sy
+        val w = picture.width
+        val h = picture.height
+        if (directLeft > 0) canvas.drawBitmap(picture, Rect(0, 0, 1, h), RectF(left - directLeft * sx, top, left, bottom), paint)
+        if (directRight > 0) canvas.drawBitmap(picture, Rect(w - 1, 0, w, h), RectF(right, top, right + directRight * sx, bottom), paint)
+        canvas.drawBitmap(picture, null, RectF(left, top, right, bottom), paint)
+    }
+
+    /** What the display shows now, in the desktop's pixels, as a bitmap of its own: for a screenshot. */
+    fun snapshot(): Bitmap? {
+        // The ring writes only under this lock, and never into the frame that is shown.
+        val copy = synchronized(DRAWN) { frame?.copy(Bitmap.Config.ARGB_8888, false) } ?: return null
+        copy.setHasAlpha(false)  // Windows leaves the alpha of its frame undefined: the picture is opaque
+        val picture = directFrame
+        val at = directRect
+        if (picture == null || at == null || at.isEmpty) return copy
+        val soft = runCatching { picture.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() ?: return copy
+        val result = copy.copy(Bitmap.Config.ARGB_8888, true) ?: return copy
+        Canvas(result).drawBitmap(soft, null, RectF(at), null)
+        result.setHasAlpha(false)
+        return result
+    }
+
+    private fun closeDirect() {
+        directFrame = null
+        directRect = null
+        directSwap?.close()
+        directSwap = null
+        val fd = directFd
+        directFd = -1
+        DirectFrame.close(fd)
+    }
+
     fun close() {
         open = false
         runCatching { socket?.close() }
@@ -117,6 +172,7 @@ class SessionLink(
                 s.connect(LocalSocketAddress(socketName, LocalSocketAddress.Namespace.ABSTRACT))
                 // Frames in RGBA, the size, and that every "d" is acknowledged with "g" once copied.
                 s.outputStream.write("F 1\n${hello()}\ng\n".toByteArray(Charsets.UTF_8))
+                if (DirectFrame.available) directFd = DirectFrame.connect(socketName)
                 synchronized(connected) {
                     socket = s
                     connected.notifyAll()
@@ -128,6 +184,7 @@ class SessionLink(
             } catch (error: RuntimeException) {
                 Log.w(TAG, "link", error)
             }
+            closeDirect()
             val lost = wasConnected && open && !ended
             socket = null
             runCatching { s.close() }
@@ -207,6 +264,15 @@ class SessionLink(
             when (line[0]) {
                 'd' -> numbers(line).let { if (it.size >= 4) copy(it[0], it[1], it[2], it[3]) }
                 'c' -> numbers(line).let { if (it.size >= 3) listener.onCursor(it[0], it[1], it[2]) }
+                'i' -> numbers(line).let {
+                    if (it.size >= 8) {
+                        listener.onCaret(Rect(it[0], it[1], it[0] + it[2], it[1] + it[3]), Rect(it[4], it[5], it[4] + it[6], it[5] + it[7]))
+                    }
+                }
+                'H' -> numbers(line).let { if (it.size >= 4) swapchain(it[0], it[3]) }
+                'D' -> numbers(line).let(::direct)
+                'a' -> listener.onRecording()
+                'y' -> numbers(line).let { if (it.isNotEmpty()) listener.onStayAwake(it[0] != 0) }
                 'g' -> numbers(line).let { if (it.size >= 3) listener.onTouchKind(it[0] == 2, it[1], it[2]) }
                 'h' -> listener.onShellReady()
                 'p' -> listener.onClipboard(unescape(line.substring(2)))
@@ -223,6 +289,35 @@ class SessionLink(
         } catch (error: NumberFormatException) {
             Log.w(TAG, "Ignoring malformed session line")
         }
+    }
+
+    /** A swap chain's buffers came over the companion socket: the pictures a GPU program presents from now on. */
+    private fun swapchain(id: Int, count: Int) {
+        val fd = directFd
+        if (fd < 0) return
+        val received = DirectFrame.receive(fd, id, count) ?: return
+        val previous = directSwap
+        directFrame = null
+        directRect = null
+        directSwap = received
+        previous?.close()
+    }
+
+    /** "D 0": no GPU picture over the frame; else which buffer of which swap chain, where, and what its edges fill. */
+    private fun direct(v: IntArray) {
+        val swap = directSwap
+        if (v.size < 6 || v[0] == 0) {
+            directFrame = null
+            directRect = null
+        } else if (swap != null && swap.id == v[0] && v[1] in swap.bitmaps.indices) {
+            directLeft = if (v.size > 7) v[6] else 0
+            directRight = if (v.size > 7) v[7] else 0
+            directRect = Rect(v[2], v[3], v[2] + v[4], v[3] + v[5])
+            directFrame = swap.bitmaps[v[1]]
+        } else {
+            return
+        }
+        listener.onFrame(frame ?: return)
     }
 
     /** Copies the new part of the shared frame into a free bitmap of the triple-buffered ring, and shows it. */

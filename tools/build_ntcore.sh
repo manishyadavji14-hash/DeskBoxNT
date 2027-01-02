@@ -68,14 +68,14 @@ fi
   -DANDROID_ABI=arm64-v8a \
   -DANDROID_PLATFORM=android-31 \
   -DCMAKE_BUILD_TYPE=Release >/dev/null
-"$cmake_bin" --build "$build_dir" --target ntcore --parallel "$build_jobs"
-echo "NT core link complete"
+"$cmake_bin" --build "$build_dir" --target ntcore pntgpu pntvk pntvideo pntsound --parallel "$build_jobs"
+echo "NT core and host driver link complete"
 
 # Hosted runners can exhaust their small writable disk while strip creates its output.
 # The linked executable is complete, so discard only generated objects before packaging.
 if [[ "${CI:-false}" == "true" ]]; then
   echo "Removing native object files before packaging"
-  find "$build_dir/CMakeFiles/ntcore.dir" -type f \
+  find "$build_dir/CMakeFiles" -type f \
     \( -name '*.o' -o -name '*.o.d' \) -delete
   echo "Native object cleanup complete"
 fi
@@ -106,3 +106,29 @@ if [[ -f "$expected_hash_file" ]]; then
 fi
 sha256sum "$package_dir/libntcore.so" | tee "$repo_root/build/ntcore.sha256"
 stat -c 'libntcore.so: %s bytes' "$package_dir/libntcore.so"
+
+# The host halves of the drivers. The NT core starts them from its own directory by these names (spawn.cpp, host.cpp).
+host_programs=(pntgpu pntvk pntvideo pntsound)
+for program in "${host_programs[@]}"; do
+  if [[ "${DESKBOXNT_KEEP_SYMBOLS:-0}" == "1" ]]; then
+    cp "$build_dir/$program" "$symbol_dir/$program-unstripped"
+  fi
+  "$objcopy" --strip-debug "$build_dir/$program" "$package_dir/lib$program.so"
+  chmod 0755 "$package_dir/lib$program.so"
+  header="$("$readelf" -h "$package_dir/lib$program.so")"
+  grep -q 'Type:.*DYN' <<<"$header"
+  grep -q 'Machine:.*AArch64' <<<"$header"
+  while read -r alignment; do
+    value=$((alignment))
+    if (( value < 16384 || (value & (value - 1)) != 0 )); then
+      echo "lib$program.so has invalid LOAD alignment $alignment" >&2
+      exit 1
+    fi
+  done < <("$readelf" -l "$package_dir/lib$program.so" | awk '/LOAD/{print $NF}' | sort -u)
+done
+host_expected="$repo_root/native/ntcore/EXPECTED-HOST-ARM64.sha256"
+if [[ -f "$host_expected" ]]; then
+  (cd "$package_dir" && sha256sum -c --quiet "$host_expected")
+fi
+(cd "$package_dir" && for program in "${host_programs[@]}"; do sha256sum "lib$program.so"; done) | tee "$repo_root/build/host-drivers.sha256"
+(cd "$package_dir" && for program in "${host_programs[@]}"; do stat -c '%n: %s bytes' "lib$program.so"; done)

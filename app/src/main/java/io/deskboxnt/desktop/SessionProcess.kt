@@ -20,6 +20,11 @@ class SessionProcess(private val context: Context) {
         val height: Int,
         val dpi: Int,
         val refreshHertz: Int,
+        /** Whether Windows draws Direct3D with the phone's GPU (pntgpu); without it WARP draws on the CPU. */
+        val gpu: Boolean = false,
+        /** Only Vulkan's older ways to draw give the right picture on this phone (GpuProbe). */
+        val gpuOld: Boolean = false,
+        val version: String = "",
     )
 
     private data class Identity(val pid: Int, val startTicks: Long)
@@ -44,6 +49,12 @@ class SessionProcess(private val context: Context) {
         if (identityFile.exists() && !identityFile.delete()) error("Could not clear the stale session identity.")
         logFile.parentFile?.mkdirs()
         rotateLog()
+        runCatching {
+            logFile.appendText(
+                "[app] DeskBoxNT ${launch.version}, ${launch.width}x${launch.height} at ${launch.dpi} DPI, " +
+                    (if (launch.gpu) "with the GPU" else "without the GPU") + (if (launch.gpuOld) " (older way)" else "") + "\n",
+            )
+        }
         sharedFolder.mkdirs()
 
         val name = "deskboxnt.${AndroidProcess.myPid()}.${System.nanoTime()}"
@@ -69,8 +80,11 @@ class SessionProcess(private val context: Context) {
             put("POCKETNT_PRIVATE_GROUP", "1")
             put("POCKETNT_LOG_LIMIT", LOG_LIMIT_BYTES.toString())
             put("POCKETNT_CRASHES", File(context.filesDir, "diagnostics/session-crashes.txt").absolutePath)
-            // The Android Vulkan broker is not packaged yet: Direct3D is drawn by WARP on the CPU.
-            put("POCKETNT_GPU", "0")
+            if (!launch.gpu) put("POCKETNT_GPU", "0")
+            if (launch.gpuOld) put("POCKETNT_GPU_OLD", "1")
+            if (launch.version.isNotEmpty()) put("POCKETNT_VERSION", launch.version)
+            put("POCKETNT_LOGTIME", "1")
+            put("POCKETNT_SERVICES", SERVICES)
             put("DESKBOXNT_ISOLATE_PROCESS_GROUP", "1")
             put("DESKBOXNT_IDENTITY_FILE", identityFile.absolutePath)
         }
@@ -205,6 +219,13 @@ class SessionProcess(private val context: Context) {
     }
 
     companion object {
+        /**
+         * PocketNT's default choice of Windows services (its Services.java): installing programs and packages, themes, WMI and the
+         * event log start when a program asks for them (3); nearby devices, error reports, location and fingerprints never (4), so
+         * they cost none of the few processes Android lets an app have.
+         */
+        private const val SERVICES = "msiserver=3,VSS=3,swprv=3,AppXSvc=3,ClipSVC=3,InstallService=3,LicenseManager=3,Themes=3," +
+            "Winmgmt=3,EventLog=3,fdPHost=4,SSDPSRV=4,WerSvc=4,lfsvc=4,PhoneSvc=4,WbioSrvc=4"
         private const val LOG_LIMIT_BYTES = 2_000_000
         private const val IDENTITY_WAIT_MILLIS = 5_000L
         private const val GRACE_MILLIS = 3_000L

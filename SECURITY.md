@@ -29,7 +29,12 @@ The Phase 3 launcher is deliberately closed:
 - It forces the GPU path off and runs under a 120-second short foreground service.
 - Captured standard output is bounded. Kernel and host-error logs remain app-private, the process is limited to 120 seconds, and files are trimmed to 1 MiB after the child ends.
 
-Phase 4 arbitrary-program support will require a separate security review. Any Windows program may be able to access every file or network resource granted to DeskBoxNT. Do not install untrusted Windows programs or expose sensitive shared folders.
+The Phase 4 desktop runs any Windows program the user starts. Any Windows program may be able to access every file or network resource granted to DeskBoxNT. Do not install untrusted Windows programs or expose sensitive shared folders.
+
+- *Get programs* copies only the file the user picks in Android's document picker into the app-private `D:\Downloads`; it gets no broader storage access.
+- The GPU, Vulkan, video and sound helpers (`libpntgpu.so`, `libpntvk.so`, `libpntvideo.so`, `libpntsound.so`) are processes of the same UID. Windows programs reach them only through the NT core's validated rings; a driver crash ends the helper, not the app.
+- The microphone (`RECORD_AUDIO`) is asked for only when a Windows program records, and only while the desktop is in front.
+- Screenshots go to the phone's `Pictures/DeskBoxNT` only when the user chooses *Screenshot*.
 
 DeskBoxNT will not support kernel anti-cheat, Windows kernel drivers, activation bypasses or DRM bypasses.
 

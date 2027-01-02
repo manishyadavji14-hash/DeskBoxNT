@@ -10,4 +10,135 @@
     <string name="action_pause">Pause</string>
     <string name="action_resume">Resume</string>
     <string name="action_cancel">Cancel</string>
+
+    <!-- The desktop's menu -->
+    <string name="menu_handle">DeskBoxNT menu</string>
+    <string name="menu_close">Close the menu</string>
+    <string name="menu_more">More</string>
+    <string name="menu_back">Back</string>
+    <string name="menu_hint">DeskBoxNT\'s menu is here: keyboard, mouse, display, screenshot and more. Android\'s Back opens it too.</string>
+    <string name="menu_keyboard">Keyboard</string>
+    <string name="menu_pc_keys">PC keys</string>
+    <string name="menu_mouse">Mouse</string>
+    <string name="menu_display">Display</string>
+    <string name="menu_screenshot">Screenshot</string>
+    <string name="menu_awake">Keep the screen on</string>
+    <string name="menu_programs">Get programs</string>
+    <string name="menu_help">Help</string>
+    <string name="menu_sleep">Sleep</string>
+    <string name="menu_graphics">Graphics</string>
+    <string name="menu_sound">Sound and microphone</string>
+    <string name="menu_log">Log</string>
+    <string name="menu_restart">Restart Windows</string>
+    <string name="menu_shut_down">Shut down Windows</string>
+    <string name="menu_leave">Leave Windows running</string>
+    <string name="menu_about">About DeskBoxNT</string>
+    <string name="menu_checked">\u2713 %1$s</string>
+
+    <string name="close">Close</string>
+    <string name="cancel">Cancel</string>
+    <string name="ok">OK</string>
+    <string name="share">Share</string>
+    <string name="copy">Copy</string>
+
+    <!-- Mouse -->
+    <string name="mouse_on">Mouse on: the screen is a touchpad. Tap clicks where the pointer is; two fingers scroll.</string>
+    <string name="mouse_off">Mouse off: touch the desktop directly.</string>
+
+    <!-- Display -->
+    <string name="display_title">Display</string>
+    <string name="display_resolution">Pixels</string>
+    <string name="display_sharp">Sharp: every pixel of the screen</string>
+    <string name="display_balanced">Balanced: three quarters of them</string>
+    <string name="display_fast">Fast: half of them</string>
+    <string name="display_text">Size of text and icons</string>
+    <string name="display_text_auto">Automatic</string>
+    <string name="display_text_percent">%1$d %%</string>
+    <string name="display_screen">Screen</string>
+    <string name="display_landscape">Landscape</string>
+    <string name="display_portrait">Upright</string>
+    <string name="display_rotate">Turns with the phone</string>
+    <string name="display_software">Without the GPU, Windows draws on the processor at 96 DPI with larger pixels, which is faster.</string>
+
+    <!-- Screenshot -->
+    <string name="screenshot_saved">Screenshot saved in Pictures/DeskBoxNT.</string>
+    <string name="screenshot_nothing">There is no picture of Windows yet.</string>
+    <string name="screenshot_failed">The screenshot could not be saved: %1$s</string>
+
+    <!-- Keep the screen on -->
+    <string name="awake_on">The screen stays on while the desktop is in front.</string>
+    <string name="awake_off">The screen turns off as the phone\'s settings say.</string>
+
+    <!-- Get programs -->
+    <string name="programs_title">Get programs</string>
+    <string name="programs_about">Choose an installer or a program that you downloaded on the phone: an .exe, .msi or .zip file. DeskBoxNT copies it to D:\\Downloads and opens it in Windows.\n\nPrograms for ARM64 run natively. Programs for x64 (Intel and AMD) run with Windows\' own translator, a little slower. 32-bit (x86) programs need the part of Windows for them (SysWOW64).\n\nEdge in Windows can download programs too.</string>
+    <string name="programs_choose">Choose a file</string>
+    <string name="programs_copying">Copying %1$s to D:\\Downloads…</string>
+    <string name="programs_copied">%1$s is in D:\\Downloads. Opening it in Windows.</string>
+    <string name="programs_failed">The file could not be copied: %1$s</string>
+    <string name="programs_not_running">Start Windows first.</string>
+
+    <!-- Sleep -->
+    <string name="sleep_title">Sleep after leaving the desktop</string>
+    <string name="sleep_about">Sleep pauses Windows in memory, so it uses no battery. Opening the desktop again resumes it where it was. Unsaved work is lost if Android ends the app, Windows is shut down or the phone restarts.</string>
+    <string name="sleep_now">Sleep now</string>
+    <string name="sleep_never">Never</string>
+    <plurals name="sleep_seconds">
+        <item quantity="one">After %1$d second</item>
+        <item quantity="other">After %1$d seconds</item>
+    </plurals>
+    <plurals name="sleep_minutes">
+        <item quantity="one">After %1$d minute</item>
+        <item quantity="other">After %1$d minutes</item>
+    </plurals>
+    <string name="sleeping">Windows is asleep. It goes on when the desktop is shown.</string>
+
+    <!-- Graphics -->
+    <string name="graphics_title">Graphics</string>
+    <string name="graphics_gpu">Direct3D, Vulkan and OpenGL are drawn by the phone\'s GPU: %1$s.</string>
+    <string name="graphics_cpu">Windows draws on the processor (WARP).</string>
+    <string name="graphics_cpu_why">The GPU was not used: %1$s</string>
+    <string name="graphics_off_by_user">the GPU is turned off here.</string>
+    <string name="graphics_use_gpu">Use the GPU</string>
+    <string name="graphics_apply">The change applies when Windows starts again.</string>
+    <string name="graphics_restart_now">Restart now</string>
+    <string name="graphics_check_again">Check the GPU again</string>
+    <string name="graphics_later">Later</string>
+    <string name="graphics_checking">Checking the phone\'s GPU…</string>
+
+    <!-- Sound -->
+    <string name="sound_about">Windows programs play sound through the phone\'s speaker, headphones or Bluetooth, at the media volume. A program that records gets the microphone after you allow it.</string>
+    <string name="sound_microphone">Allow the microphone</string>
+    <string name="microphone_denied">Without the microphone, programs that record get silence.</string>
+
+    <!-- Log -->
+    <string name="log_title">Log</string>
+    <string name="log_empty">The log is empty.</string>
+
+    <!-- Restart and shut down -->
+    <string name="restart_question">Restart Windows? Programs may ask you to save your work first.</string>
+    <string name="shut_down_question">Shut down Windows? Programs may ask you to save your work first.</string>
+    <string name="restart">Restart</string>
+    <string name="shut_down">Shut down</string>
+    <string name="force_stop">Force stop</string>
+
+    <!-- Help -->
+    <string name="help_title">Help</string>
+    <string name="help_text">Touch\n• Tap: click. Tap twice: double click.\n• Long press, or tap with two fingers: right click.\n• One finger that moves scrolls, or drags what it holds: a title bar, a slider, a scroll bar.\n• Long press, then move: drag with the left button.\n• Two fingers: scroll.\n\nMouse (in the menu)\nThe screen becomes a touchpad for a pointer: a finger moves it, a tap clicks where it points, a long press holds the button to drag, two fingers scroll and a two-finger tap is a right click.\n\nKeyboard\nIt opens when you tap where text goes. The row of PC keys above it has Esc, Tab, Ctrl, Alt, Shift, Win, the arrows and F1 to F12; Ctrl and the others wait for the next key, so Ctrl then C copies.\n\nThe menu\nThe ≡ button on the taskbar, next to Start, opens it, and so does Android\'s Back.\n\nFiles and programs\nDrive D: is DeskBoxNT\'s own folder. Get programs copies an installer from the phone to D:\\Downloads and opens it. x64 programs run with Windows\' translator.\n\nScreenshots\nScreenshot in the menu saves the Windows screen in Pictures/DeskBoxNT. If the phone\'s own screenshot gesture does nothing here, check whether a game mode or game assistant blocks screenshots for DeskBoxNT.</string>
+
+    <!-- About -->
+    <string name="about_title">About DeskBoxNT</string>
+    <string name="about_text">DeskBoxNT %1$s\n\nRuns the Windows 11 for Arm that you provide on a user-mode NT kernel, without a virtual machine and without root.\n\nFree software under the GNU General Public License, version 3, with no warranty. Source code, the license and all notices: https://github.com/manishyadavji14-hash/DeskBoxNT\n\nWindows is Microsoft\'s software and trademark; Microsoft\'s license terms apply to it.</string>
+
+    <!-- What Windows asks of Android -->
+    <string name="x86_title">A 32-bit program</string>
+    <string name="x86_about">%1$s is a 32-bit (x86) program. This Windows has no part for 32-bit programs (SysWOW64), so it cannot start. Many 64-bit programs come with a 32-bit installer: look for a ZIP, a portable version, an MSI, or an x64 or ARM64 installer instead.</string>
+    <string name="missing_title">A file is missing</string>
+    <string name="missing_about">%1$s could not start without %2$s.</string>
+    <string name="open_failed">No app can open %1$s.</string>
+    <string name="open_files_unsupported">Opening Windows files in Android apps is not supported yet.</string>
+
+    <!-- Status -->
+    <string name="status_starting">Starting…</string>
+    <string name="status_waiting">Waiting for the desktop…</string>
 </resources>

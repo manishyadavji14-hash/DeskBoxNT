@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Asked for only when a Windows program records sound. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
         android:name=".DeskBoxApplication"
@@ -34,9 +36,8 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
             android:exported="false"
             android:launchMode="singleTask"
-            android:screenOrientation="sensorLandscape"
             android:taskAffinity="io.deskboxnt.desktop"
-            android:theme="@style/Theme.DeskBoxNT"
+            android:theme="@style/Theme.DeskBoxNT.Desktop"
             android:windowSoftInputMode="adjustNothing|stateHidden" />
 
         <service
